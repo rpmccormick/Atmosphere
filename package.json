@@ -1,0 +1,30 @@
+{
+  "name": "atmosphere-ambient-tv",
+  "version": "6.7.0",
+  "description": "Real-time AI conversation-to-photo display & Smart Q&A resolver powered by Gemini Flash, Pexels, Wikipedia Commons, and Google Cast.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/rpmccormick/Atmosphere.git"
+  },
+  "keywords": [
+    "gemini",
+    "ambient-display",
+    "smart-tv",
+    "chromecast",
+    "web-speech-api",
+    "pexels",
+    "home-assistant"
+  ],
+  "author": "Ryan McCormick <rpmccormick@users.noreply.github.com> (https://svsrva.com)",
+  "license": "MIT",
+  "dependencies": {
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "express": "^4.19.2",
+    "express-rate-limit": "^7.4.0"
+  }
+}

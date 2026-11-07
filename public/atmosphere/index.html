@@ -1,0 +1,931 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Atmosphere — AI Ambient Visuals for Gatherings</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <meta name="description" content="AI Ambient visual curator for gatherings. Listens in 5-second bursts and projects relevant high-resolution photography on-device or via Google Cast to your TV.">
+  <link rel="icon" type="image/x-icon" href="/favicon.ico">
+  
+  <!-- FontAwesome & Google Fonts -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/4.7.0/css/font-awesome.min.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=Playfair+Display:ital,wght@0,600;1,400&display=swap" rel="stylesheet">
+  
+  <!-- Google Cast SDK -->
+  <script src="https://www.gstatic.com/cv/js/sender/v1/cast_sender.js?loadCastFramework=1"></script>
+
+  <style>
+    * { box-sizing: border-box; }
+    body, html { 
+      margin: 0; padding: 0; width: 100%; height: 100%; 
+      background: #030712; color: #fff; font-family: 'Plus Jakarta Sans', sans-serif; 
+      overflow: hidden; user-select: none;
+    }
+
+    /* Dual Crossfade Display Layers (Eliminates black flashes) */
+    .bg-layer {
+      position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+      background-size: cover; background-position: center; background-repeat: no-repeat;
+      transition: opacity 1.2s cubic-bezier(0.4, 0, 0.2, 1), transform 10s ease-out;
+      opacity: 0; transform: scale(1.0);
+    }
+    .bg-layer.active {
+      opacity: 1; transform: scale(1.03);
+    }
+    
+    /* Subtle vignette for high-end television display look */
+    #vignette {
+      position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+      box-shadow: inset 0 0 100px rgba(0,0,0,0.65);
+      pointer-events: none; z-index: 2;
+    }
+
+    /* UI Overlay Layer */
+    #ui-layer {
+      position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      z-index: 10; background: radial-gradient(circle at center, rgba(15, 23, 42, 0.82) 0%, rgba(2, 6, 23, 0.94) 100%);
+      transition: opacity 0.6s cubic-bezier(0.4, 0, 0.2, 1);
+      padding: 24px; text-align: center;
+    }
+    #ui-layer.hidden {
+      opacity: 0; pointer-events: none;
+    }
+
+    /* Ambient Card */
+    .ambient-card {
+      background: rgba(30, 41, 59, 0.72);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 20px;
+      padding: 32px 36px;
+      max-width: 480px; width: 100%;
+      box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.7), 0 0 35px rgba(2, 132, 199, 0.2);
+    }
+
+    .brand-badge {
+      display: inline-flex; align-items: center; gap: 8px;
+      background: rgba(56, 189, 248, 0.12);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      color: #38bdf8;
+      padding: 5px 14px; border-radius: 9999px;
+      font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 1px;
+      margin-bottom: 14px;
+    }
+
+    h1.app-title {
+      font-family: 'Playfair Display', serif;
+      font-size: 38px; font-weight: 600;
+      letter-spacing: -0.5px;
+      margin: 0 0 8px 0;
+      background: linear-gradient(135deg, #ffffff 0%, #cbd5e1 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+
+    .app-subtitle {
+      font-size: 13.5px; color: #94a3b8; line-height: 1.5; margin-bottom: 24px;
+    }
+
+    /* Cast Icon */
+    .cast-wrapper {
+      margin-bottom: 16px; display: flex; justify-content: center; align-items: center; gap: 12px;
+    }
+    google-cast-launcher {
+      display: inline-block; width: 44px; height: 44px; vertical-align: middle;
+      filter: drop-shadow(0 0 8px rgba(56, 189, 248, 0.5));
+      cursor: pointer;
+    }
+
+    /* Controls */
+    .control-row {
+      display: flex; flex-direction: column; gap: 12px; margin-bottom: 18px;
+    }
+    select.mode-select {
+      width: 100%; padding: 13px 16px;
+      background: rgba(15, 23, 42, 0.8);
+      border: 1.5px solid rgba(255, 255, 255, 0.15);
+      border-radius: 10px; color: #f8fafc; font-size: 14px; font-weight: 600;
+      font-family: inherit; outline: none; cursor: pointer;
+      transition: all 0.2s;
+    }
+    select.mode-select:focus {
+      border-color: #38bdf8; box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.2);
+    }
+
+    .btn-listen {
+      width: 100%; padding: 15px 24px;
+      background: linear-gradient(135deg, #0284c7, #2563eb);
+      color: #fff; font-size: 15px; font-weight: 700;
+      border: none; border-radius: 10px; cursor: pointer;
+      display: inline-flex; align-items: center; justify-content: center; gap: 10px;
+      box-shadow: 0 4px 18px rgba(37, 99, 235, 0.4);
+      transition: all 0.2s;
+    }
+    .btn-listen:hover {
+      background: linear-gradient(135deg, #0369a1, #1d4ed8);
+      transform: translateY(-1px);
+      box-shadow: 0 6px 22px rgba(37, 99, 235, 0.5);
+    }
+    .btn-listen.listening {
+      background: linear-gradient(135deg, #e11d48, #be123c);
+      box-shadow: 0 4px 18px rgba(225, 29, 72, 0.4);
+    }
+
+    /* Manual topic row */
+    .manual-row {
+      display: flex; gap: 8px; margin-top: 10px;
+    }
+    .manual-input {
+      flex: 1; padding: 10px 14px;
+      background: rgba(15, 23, 42, 0.7);
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      border-radius: 8px; color: #fff; font-size: 13px; font-family: inherit;
+    }
+    .manual-input:focus { outline: none; border-color: #38bdf8; }
+    .btn-subtle {
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      color: #e2e8f0; padding: 10px 14px; border-radius: 8px;
+      font-size: 12.5px; font-weight: 600; cursor: pointer;
+      display: inline-flex; align-items: center; gap: 6px;
+      transition: all 0.2s;
+    }
+    .btn-subtle:hover {
+      background: rgba(255, 255, 255, 0.16); color: #fff;
+    }
+
+    /* Status & Speech Ticker */
+    .status-box {
+      margin-top: 20px; padding-top: 18px; border-top: 1px solid rgba(255, 255, 255, 0.1);
+    }
+    .curated-topic-badge {
+      font-size: 13.5px; font-weight: 700; color: #38bdf8;
+      display: inline-flex; align-items: center; gap: 6px;
+      margin-bottom: 6px;
+    }
+    .sensitivity-sub {
+      font-size: 11.5px; color: #94a3b8; margin-bottom: 8px; font-weight: 500;
+    }
+    .spoken-ticker {
+      font-size: 12.5px; color: #cbd5e1; font-style: italic;
+      min-height: 1.4em; max-width: 380px; margin: 0 auto;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .cycle-bar-bg {
+      width: 100%; height: 5px; background: rgba(255,255,255,0.08);
+      border-radius: 3px; margin-top: 12px; overflow: hidden;
+    }
+    .cycle-bar-fill {
+      width: 0%; height: 100%; background: linear-gradient(90deg, #f43f5e, #38bdf8);
+      transition: width 0.2s linear;
+    }
+
+    /* Ambient Pulsing Wave (when listening) */
+    .mic-pulse {
+      display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+      background: #10b981; margin-right: 6px;
+    }
+    .mic-pulse.active {
+      background: #e11d48;
+      box-shadow: 0 0 0 0 rgba(225, 29, 72, 0.7);
+      animation: pulse 1.5s infinite;
+    }
+    @keyframes pulse {
+      0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(225, 29, 72, 0.7); }
+      70% { transform: scale(1.1); box-shadow: 0 0 0 10px rgba(225, 29, 72, 0); }
+      100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(225, 29, 72, 0); }
+    }
+
+    /* Floating Tap-to-wake indicator in ambient mode */
+    #tap-indicator {
+      position: absolute; bottom: 20px; right: 20px;
+      font-size: 11px; color: rgba(255,255,255,0.45);
+      background: rgba(0,0,0,0.4); padding: 6px 12px; border-radius: 20px;
+      backdrop-filter: blur(10px); pointer-events: none; z-index: 5;
+      transition: opacity 0.5s;
+    }
+
+    /* Topic Pill on Active Stage */
+    #ambient-topic-pill {
+      position: absolute; bottom: 20px; left: 20px;
+      background: rgba(15, 23, 42, 0.72);
+      backdrop-filter: blur(16px);
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      padding: 8px 16px; border-radius: 30px;
+      color: #f8fafc; font-size: 13px; font-weight: 600;
+      display: flex; align-items: center; gap: 8px;
+      z-index: 5; opacity: 0; transition: opacity 0.8s ease-in-out;
+      max-width: calc(100% - 170px);
+    }
+    #ambient-topic-pill.visible { opacity: 0.92; }
+    #ambient-topic-pill:hover { opacity: 1; }
+    #ambient-live-words {
+      font-weight: 400; font-size: 11.5px; color: #94a3b8;
+      margin-left: 6px; padding-left: 8px;
+      border-left: 1px solid rgba(255,255,255,0.18);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      max-width: 240px;
+    }
+    #pillDot {
+      width: 8px; height: 8px; border-radius: 50%; background: #38bdf8; display: inline-block;
+    }
+    #pillDot.capturing {
+      background: #f43f5e; box-shadow: 0 0 8px #f43f5e;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Crossfading Ambient Layers -->
+  <div id="bg1" class="bg-layer active"></div>
+  <div id="bg2" class="bg-layer"></div>
+  <div id="vignette"></div>
+
+  <!-- Ambient Topic Tag (Shown subtly in corner during playback) -->
+  <div id="ambient-topic-pill">
+    <span id="pillDot"></span>
+    <span id="topicPillText">Listening...</span>
+    <span id="ambient-live-words"></span>
+  </div>
+
+  <div id="tap-indicator">Tap screen for controls</div>
+
+  <!-- Main Floating HUD Controls -->
+  <div id="ui-layer">
+    <div class="ambient-card">
+      <div class="brand-badge">
+        <i class="fa fa-television"></i> SVS RVA • Atmosphere v6.6
+      </div>
+      <h1 class="app-title">Atmosphere</h1>
+      <div class="app-subtitle">
+        Continuous live listening — answers questions &amp; debates visually, or curates the best phrase, brand, or noun every 7 seconds.
+      </div>
+
+      <div class="cast-wrapper">
+        <google-cast-launcher id="castIcon" title="Cast to Smart TV / Chromecast"></google-cast-launcher>
+      </div>
+
+      <div class="control-row">
+        <select id="modeSelect" class="mode-select">
+          <option value="local">Play on this Screen (Fullscreen)</option>
+          <option value="cast">Cast to TV (Chromecast)</option>
+        </select>
+
+        <button id="startBtn" class="btn-listen">
+          <span class="mic-pulse" id="micDot"></span>
+          <span id="btnText">Start Listening</span>
+        </button>
+      </div>
+
+      <div class="manual-row">
+        <input type="text" id="manualInput" class="manual-input" placeholder="Or type a phrase (e.g. Legs on fire, Driveway)..." onkeydown="if(event.key==='Enter') triggerManualSearch()">
+        <button type="button" class="btn-subtle" onclick="triggerManualSearch()" title="Search custom topic">
+          <i class="fa fa-search"></i>
+        </button>
+        <button type="button" class="btn-subtle" onclick="triggerRandomTheme()" title="Shuffle random theme">
+          <i class="fa fa-random"></i>
+        </button>
+      </div>
+
+      <div class="status-box">
+        <div id="curatedTopic" class="curated-topic-badge">
+          <i class="fa fa-compass"></i> Select mode and tap Start.
+        </div>
+        <div id="sensitivityStatus" class="sensitivity-sub">
+          Smart Q&amp;A Resolver &bull; 7s Rolling Buffer Display
+        </div>
+        <div id="liveTicker" class="spoken-ticker"></div>
+        <div class="cycle-bar-bg">
+          <div id="cycleBarFill" class="cycle-bar-fill"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let isListening = false;
+    let castSession = null;
+    let activeLayer = 1; // 1 or 2 for seamless crossfading
+    let wakeLockSentinel = null;
+
+    // --- CONTINUOUS LISTENING + SMART Q&A + DECOUPLED DISPLAY ENGINE (v6.5) ---
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    let recognition = null;
+    let cycleTick = 0;             // 0..35 (200ms ticks -> 35 ticks = 7.0s display cycle)
+    const TICKS_PER_CYCLE = 35;    // 7.0 seconds per evaluation/display cycle
+    let rollingBuffer = [];        // Completed phrases from prior silence-ended sessions
+    let sessionWords = [];         // Words in the currently active continuous recognition session
+    let consumedWordCount = 0;     // Pointer of how many words in sessionWords have already been harvested
+    let carryOverTail = "";        // Up to 2 trailing words carried across boundary if no match occurred
+    let recentContextChunks = [];  // Last 3 spoken chunks (~25s context for understanding full questions/debates)
+    let isCurating = false;        // Prevents overlapping curate calls
+
+    // Topic & Photo State
+    const MAX_PHOTOS_PER_TOPIC = 3;
+    let currentKeyword = null;
+    let currentAnswerLabel = null;
+    let currentPhotos = [];
+    let currentPhotoIdx = 0;
+    let photosShownCount = 0;
+    let strongKeywordQueue = [];
+    let quieterBacklog = [];
+    let recentKeywords = [];
+
+    let cycleTimer = null;
+    let autoHideTimer = null;
+
+    // DOM Elements
+    const bg1 = document.getElementById('bg1');
+    const bg2 = document.getElementById('bg2');
+    const uiLayer = document.getElementById('ui-layer');
+    const startBtn = document.getElementById('startBtn');
+    const btnText = document.getElementById('btnText');
+    const micDot = document.getElementById('micDot');
+    const modeSelect = document.getElementById('modeSelect');
+    const curatedTopic = document.getElementById('curatedTopic');
+    const sensitivityStatus = document.getElementById('sensitivityStatus');
+    const liveTicker = document.getElementById('liveTicker');
+    const cycleBarFill = document.getElementById('cycleBarFill');
+    const manualInput = document.getElementById('manualInput');
+    const topicPill = document.getElementById('ambient-topic-pill');
+    const topicPillText = document.getElementById('topicPillText');
+    const ambientLiveWords = document.getElementById('ambient-live-words');
+    const pillDot = document.getElementById('pillDot');
+
+    // Google Cast Initialization
+    window.__onGCastApiAvailable = function(isAvailable) {
+      if (isAvailable && typeof cast !== 'undefined' && cast.framework) {
+        cast.framework.CastContext.getInstance().setOptions({
+          receiverApplicationId: chrome.cast.media.DEFAULT_MEDIA_RECEIVER_APP_ID,
+          autoJoinPolicy: chrome.cast.AutoJoinPolicy.ORIGIN_SCOPED
+        });
+      }
+    };
+
+    // Wake UI on screen tap
+    document.body.addEventListener('click', (e) => {
+      if (isListening && modeSelect.value === 'local') {
+        if (uiLayer.classList.contains('hidden')) {
+          showUI();
+          resetAutoHide(4500);
+        }
+      }
+    });
+
+    function showUI() { uiLayer.classList.remove('hidden'); }
+    function hideUI() {
+      if (isListening && modeSelect.value === 'local') {
+        uiLayer.classList.add('hidden');
+      }
+    }
+    function resetAutoHide(delay = 4500) {
+      clearTimeout(autoHideTimer);
+      if (isListening && modeSelect.value === 'local') {
+        autoHideTimer = setTimeout(() => { hideUI(); }, delay);
+      }
+    }
+
+    let keepAwakeAudioCtx = null;
+    let keepAwakeOsc = null;
+    let lastPhotoChangeAt = Date.now();
+
+    async function requestWakeLock() {
+      if ('wakeLock' in navigator) {
+        try {
+          if (!wakeLockSentinel || wakeLockSentinel.released) {
+            wakeLockSentinel = await navigator.wakeLock.request('screen');
+          }
+        } catch (e) {}
+      }
+    }
+
+    // Re-acquire screen wake lock whenever tab regains focus or visibility
+    document.addEventListener('visibilitychange', () => {
+      if (isListening && document.visibilityState === 'visible') {
+        requestWakeLock();
+      }
+    });
+
+    // Sub-audible (-74dB) continuous audio signal prevents Smart TVs, Chromecast, and HDMI/Screen-Mirror
+    // receivers from detecting "digital zero silence" and triggering their auto-sleep / screensaver timers.
+    function startTvKeepAwake() {
+      requestWakeLock();
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        if (!keepAwakeAudioCtx) {
+          keepAwakeAudioCtx = new AudioCtx();
+        }
+        if (keepAwakeAudioCtx.state === 'suspended') {
+          keepAwakeAudioCtx.resume();
+        }
+        if (!keepAwakeOsc) {
+          const osc = keepAwakeAudioCtx.createOscillator();
+          const gain = keepAwakeAudioCtx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(24, keepAwakeAudioCtx.currentTime); // 24Hz sub-bass
+          gain.gain.setValueAtTime(0.0002, keepAwakeAudioCtx.currentTime);  // Inaudible to ear, non-zero to TV/HDMI
+          osc.connect(gain);
+          gain.connect(keepAwakeAudioCtx.destination);
+          osc.start();
+          keepAwakeOsc = osc;
+        }
+      } catch (e) {}
+    }
+
+    function stopTvKeepAwake() {
+      if (wakeLockSentinel) {
+        try { wakeLockSentinel.release(); } catch (e) {}
+        wakeLockSentinel = null;
+      }
+      if (keepAwakeOsc) {
+        try { keepAwakeOsc.stop(); keepAwakeOsc.disconnect(); } catch (e) {}
+        keepAwakeOsc = null;
+      }
+      if (keepAwakeAudioCtx && keepAwakeAudioCtx.state === 'running') {
+        try { keepAwakeAudioCtx.suspend(); } catch (e) {}
+      }
+    }
+
+    function logVisitEvent(eventName) {
+      try {
+        fetch('/api/atmosphere/visit', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            event: eventName,
+            screen: `${window.innerWidth}x${window.innerHeight}`
+          })
+        }).catch(() => {});
+      } catch (e) {}
+    }
+
+    window.addEventListener('DOMContentLoaded', async () => {
+      logVisitEvent('page_open_v6.7');
+      try {
+        const res = await fetch('/api/atmosphere/curate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ keyword: 'cozy gathering ambient evening' })
+        });
+        const data = await res.json();
+        if (data.success && data.images && data.images.length > 0 && currentPhotos.length === 0) {
+          displayPhoto(data.images[0]);
+        }
+      } catch (e) {}
+    });
+
+    // Deduplicates Android Chrome's cumulative SpeechRecognitionResultList entries
+    // including mid-phrase hypothesis revisions (e.g. "let's just saying about" -> "let's just say about")
+    function extractCleanSpeech(results) {
+      const segments = [];
+      for (let i = 0; i < results.length; ++i) {
+        const raw = (results[i][0] && results[i][0].transcript) ? results[i][0].transcript.trim() : "";
+        if (!raw) continue;
+        if (segments.length > 0) {
+          const prev = segments[segments.length - 1];
+          const rawLow = raw.toLowerCase();
+          const prevLow = prev.toLowerCase();
+          if (rawLow.startsWith(prevLow)) {
+            segments[segments.length - 1] = raw;
+            continue;
+          }
+          if (prevLow.startsWith(rawLow)) {
+            continue;
+          }
+          // Check if first 2 words match (Android Chrome revised an earlier word in the same cumulative utterance)
+          const rawWords = rawLow.split(/\s+/);
+          const prevWords = prevLow.split(/\s+/);
+          if (rawWords.length >= 2 && prevWords.length >= 2 && rawWords[0] === prevWords[0] && rawWords[1] === prevWords[1]) {
+            segments[segments.length - 1] = raw.length >= prev.length ? raw : prev;
+            continue;
+          }
+        }
+        segments.push(raw);
+      }
+      return segments.join(" ").trim();
+    }
+
+    // --- CONTINUOUS SPEECH RECOGNITION ---
+    function initContinuousRecognizer() {
+      if (!SpeechRecognition) return null;
+      const rec = new SpeechRecognition();
+      rec.continuous = true;
+      rec.interimResults = true;
+      rec.lang = 'en-US';
+
+      rec.onstart = () => {
+        setTimeout(() => {
+          if (isListening) startTvKeepAwake();
+        }, 1500);
+      };
+
+      rec.onresult = (event) => {
+        const cleanTranscript = extractCleanSpeech(event.results);
+        sessionWords = cleanTranscript ? cleanTranscript.split(/\s+/).filter(Boolean) : [];
+        if (sessionWords.length < consumedWordCount) {
+          consumedWordCount = sessionWords.length;
+        }
+
+        const unconsumedLive = [
+          ...rollingBuffer,
+          sessionWords.slice(consumedWordCount).join(" ")
+        ].filter(Boolean).join(" ").trim();
+
+        const displayStr = unconsumedLive || cleanTranscript;
+        if (displayStr) {
+          liveTicker.innerText = `"${displayStr.slice(-85)}"`;
+          ambientLiveWords.innerText = `"${displayStr.slice(-45)}"`;
+        }
+      };
+
+      // Auto-restart ONLY when the browser naturally times out during genuine silence
+      rec.onend = () => {
+        if (sessionWords.length > consumedWordCount) {
+          const leftover = sessionWords.slice(consumedWordCount).join(" ").trim();
+          if (leftover) rollingBuffer.push(leftover);
+        }
+        sessionWords = [];
+        consumedWordCount = 0;
+
+        if (isListening) {
+          setTimeout(() => {
+            if (isListening && recognition) {
+              try { recognition.start(); } catch (e) {}
+            }
+          }, 180);
+        }
+      };
+
+      rec.onerror = (e) => {
+        if (e.error === 'not-allowed' || e.error === 'service-not-allowed' || e.error === 'audio-capture') {
+          isListening = false;
+          clearInterval(cycleTimer);
+          clearTimeout(autoHideTimer);
+          startBtn.classList.remove('listening');
+          btnText.innerText = "Start Listening";
+          micDot.classList.remove('active');
+          pillDot.classList.remove('capturing');
+          cycleBarFill.style.width = "0%";
+          showUI();
+          logVisitEvent(`speech_err_${e.error}`);
+          const isSafari = /^((?!chrome|android).)*safari/i.test(navigator.userAgent);
+          if (e.error === 'service-not-allowed' || (isSafari && e.error === 'not-allowed')) {
+            curatedTopic.innerHTML = `<span style="color:#fbbf24;"><i class="fa fa-exclamation-triangle"></i> Safari Mic / Dictation Blocked</span>`;
+            sensitivityStatus.innerHTML = `Allow Mic in Safari's address bar (or enable Dictation in Mac Settings, or open in Chrome). You can also type or shuffle themes below!`;
+          } else {
+            curatedTopic.innerHTML = `<span style="color:#fbbf24;"><i class="fa fa-microphone-slash"></i> Microphone Access Blocked (${e.error})</span>`;
+            sensitivityStatus.innerHTML = `Click the lock/mic icon in your browser address bar to allow microphone access, or type a theme below.`;
+          }
+          return;
+        }
+        if (e.error !== 'no-speech' && e.error !== 'aborted') {
+          console.warn("Speech notice:", e.error);
+        }
+      };
+
+      return rec;
+    }
+
+    // Harvests whatever speech accumulated in the rolling buffer over the past 7 seconds
+    // and shifts the pointer forward WITHOUT stopping or resetting the microphone!
+    function harvestRollingBuffer() {
+      const unconsumedWords = sessionWords.slice(consumedWordCount);
+      consumedWordCount = sessionWords.length;
+
+      const currentChunk = unconsumedWords.join(" ").trim();
+      if (currentChunk) {
+        rollingBuffer.push(currentChunk);
+      }
+
+      const rawCombined = rollingBuffer.filter(Boolean).join(" ").trim();
+      rollingBuffer = [];
+
+      if (!rawCombined) {
+        return "";
+      }
+
+      const fullChunk = carryOverTail ? `${carryOverTail} ${rawCombined}`.trim() : rawCombined;
+      const allWords = rawCombined.split(/\s+/).filter(Boolean);
+      carryOverTail = allWords.slice(-2).join(" ");
+
+      recentContextChunks.push(rawCombined);
+      if (recentContextChunks.length > 4) recentContextChunks.shift();
+
+      return fullChunk;
+    }
+
+    function wantsToMoveOn() {
+      return currentPhotos.length === 0 || photosShownCount >= MAX_PHOTOS_PER_TOPIC;
+    }
+
+    function updateHUDStatus() {
+      if (!isListening) return;
+
+      if (currentPhotos.length === 0) {
+        curatedTopic.innerHTML = `<i class="fa fa-microphone"></i> Continuous Listening...`;
+        sensitivityStatus.innerText = `Speak naturally — answers questions or curates phrases every 7s`;
+        topicPillText.innerText = `Listening...`;
+      } else {
+        const photoNum = Math.min(photosShownCount, MAX_PHOTOS_PER_TOPIC);
+        if (currentAnswerLabel) {
+          curatedTopic.innerHTML = `💡 <strong style="color:#fbbf24;">${currentAnswerLabel}</strong> <span style="opacity:0.75; font-weight:500;">(${photoNum}/${MAX_PHOTOS_PER_TOPIC})</span>`;
+          topicPillText.innerText = `💡 ${currentAnswerLabel} (${photoNum}/${MAX_PHOTOS_PER_TOPIC})`;
+        } else {
+          curatedTopic.innerHTML = `✨ <strong>${capitalize(currentKeyword)}</strong> <span style="opacity:0.75; font-weight:500;">(${photoNum}/${MAX_PHOTOS_PER_TOPIC})</span>`;
+          topicPillText.innerText = `${capitalize(currentKeyword)} (${photoNum}/${MAX_PHOTOS_PER_TOPIC})`;
+        }
+
+        if (wantsToMoveOn()) {
+          sensitivityStatus.innerHTML = `Continuous Mic &bull; <span style="color:#38bdf8;">Ready for next question or topic</span>`;
+        } else {
+          sensitivityStatus.innerHTML = `Continuous Mic &bull; Listening for questions, phrases &amp; brands`;
+        }
+      }
+    }
+
+    // --- DECOUPLED 7-SECOND DISPLAY CYCLE ---
+    function startContinuousEngine() {
+      clearInterval(cycleTimer);
+      cycleTick = 0;
+      pillDot.classList.add('capturing');
+      updateHUDStatus();
+
+      try {
+        if (recognition) {
+          try { recognition.abort(); } catch (e) {}
+        }
+        recognition = initContinuousRecognizer();
+        recognition.start();
+      } catch (e) {}
+
+      cycleTimer = setInterval(() => {
+        if (!isListening) return;
+        cycleTick++;
+        cycleBarFill.style.width = `${Math.min(100, (cycleTick / TICKS_PER_CYCLE) * 100)}%`;
+
+        if (cycleTick >= TICKS_PER_CYCLE) {
+          cycleTick = 0;
+          const accumulatedSpeech = harvestRollingBuffer();
+          processRollingWindow(accumulatedSpeech);
+        }
+      }, 200);
+    }
+
+    async function processRollingWindow(transcript) {
+      if (isCurating) return;
+      isCurating = true;
+      try {
+        const sensitivityMode = wantsToMoveOn() ? 'eager' : 'strict';
+
+        // 1. If new speech accumulated in the rolling buffer, send to Gemini backend!
+        if (transcript && transcript.length >= 2) {
+          try {
+            const res = await fetch('/api/atmosphere/curate', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                transcript: transcript,
+                context: recentContextChunks.join(" "),
+                sensitivity: sensitivityMode,
+                recentKeywords: recentKeywords.slice(-25)
+              })
+            });
+            const data = await res.json();
+
+            // If an answer or visual phrase matched in the current 7s window: display Photo #1 immediately!
+            if (data.success && data.matched && data.images && data.images.length > 0) {
+              carryOverTail = ""; // Clear boundary carry-over since this phrase matched
+              if (data.wiki_query) {
+                recentKeywords.push(data.wiki_query.toLowerCase().trim());
+              }
+              if (data.topic_root) {
+                recentKeywords.push(data.topic_root.toLowerCase().trim());
+              }
+              if (Array.isArray(data.queued_keywords) && data.queued_keywords.length > 0) {
+                strongKeywordQueue = data.queued_keywords.slice(0, 2);
+              }
+              activateNewTopic(data.query, data.images, data.is_answer ? data.answer_label : null);
+              return;
+            }
+          } catch (err) {
+            console.error("Atmosphere curate error:", err);
+          }
+        }
+
+        // 2. If a multi-topic utterance queued a 2nd strong topic (e.g. "sky" AND "dinosaurs") and we've shown at least 1 photo, advance to the queued topic!
+        if (strongKeywordQueue.length > 0) {
+          const nextQueued = strongKeywordQueue.shift();
+          if (nextQueued && nextQueued.keyword) {
+            const loaded = await loadKeywordDirectly(nextQueued.keyword, nextQueued.is_answer ? nextQueued.answer_label : null);
+            if (loaded) return;
+          }
+        }
+
+        // 3. If no new visual phrase was spoken in those 7 seconds, step through Photos 2/3 -> 3/3 of the current topic
+        if (currentPhotos.length > 0 && photosShownCount < MAX_PHOTOS_PER_TOPIC) {
+          currentPhotoIdx = (currentPhotoIdx + 1) % currentPhotos.length;
+          photosShownCount++;
+          displayPhoto(currentPhotos[currentPhotoIdx]);
+          updateHUDStatus();
+          return;
+        }
+
+        // 4. TV Keep-Awake Rotation: If we've already shown 3/3 photos and conversation is quiet for >20s,
+        // gently crossfade to the next photo in the set (and refresh Chromecast) while keeping sensitivity 'eager'!
+        if (currentPhotos.length > 1 && (Date.now() - lastPhotoChangeAt) >= 20000) {
+          currentPhotoIdx = (currentPhotoIdx + 1) % currentPhotos.length;
+          displayPhoto(currentPhotos[currentPhotoIdx]);
+        }
+
+        requestWakeLock();
+        updateHUDStatus();
+      } finally {
+        isCurating = false;
+      }
+    }
+
+    async function loadKeywordDirectly(keyword, answerLabel = null) {
+      if (!keyword) return false;
+      try {
+        const res = await fetch('/api/atmosphere/curate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            keyword: keyword,
+            recentKeywords: recentKeywords.slice(-25)
+          })
+        });
+        const data = await res.json();
+        if (data.success && data.images && data.images.length > 0) {
+          activateNewTopic(data.query || keyword, data.images, answerLabel);
+          return true;
+        }
+      } catch (err) {
+        console.error("Direct keyword fetch error:", err);
+      }
+      return false;
+    }
+
+    function activateNewTopic(keyword, images, answerLabel = null) {
+      currentKeyword = keyword.toLowerCase().trim();
+      currentAnswerLabel = answerLabel || null;
+      currentPhotos = images;
+      currentPhotoIdx = 0;
+      photosShownCount = 1;
+
+      recentKeywords.push(currentKeyword);
+      if (recentKeywords.length > 35) recentKeywords = recentKeywords.slice(-35);
+
+      displayPhoto(currentPhotos[0]);
+      topicPill.classList.add('visible');
+      updateHUDStatus();
+      if (isListening) {
+        resetAutoHide(5000);
+      }
+    }
+
+    startBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      toggleListening();
+    });
+
+    async function toggleListening() {
+      if (!isListening) {
+        if (!SpeechRecognition) {
+          alert("Speech Recognition is not supported in this browser. Please use Chrome, Edge, or Safari.");
+          return;
+        }
+
+        if (modeSelect.value === 'cast') {
+          if (typeof cast === 'undefined' || !cast.framework) {
+            alert("Google Cast SDK is not available on this browser. Switch to 'Play on this Screen'.");
+            return;
+          }
+          castSession = cast.framework.CastContext.getInstance().getCurrentSession();
+          if (!castSession) {
+            alert("Tap the Cast icon above to connect to your TV first.");
+            return;
+          }
+        }
+
+        isListening = true;
+        // Full fresh state reset so pressing Start Listening without reloading never replays previous session photos!
+        currentKeyword = null;
+        currentAnswerLabel = null;
+        currentPhotos = [];
+        currentPhotoIdx = 0;
+        photosShownCount = 0;
+        strongKeywordQueue = [];
+        quieterBacklog = [];
+        rollingBuffer = [];
+        sessionWords = [];
+        consumedWordCount = 0;
+        carryOverTail = "";
+        recentContextChunks = [];
+        liveTicker.innerText = "";
+        ambientLiveWords.innerText = "";
+        startBtn.classList.add('listening');
+        btnText.innerText = "Pause Atmosphere";
+        micDot.classList.add('active');
+        topicPill.classList.add('visible');
+
+        requestWakeLock();
+        logVisitEvent('start_listening_v6.7');
+        startContinuousEngine();
+        // Keep HUD open until the first spoken topic photo matches so first-time users see their live words & permission prompts!
+        clearTimeout(autoHideTimer);
+        showUI();
+
+      } else {
+        isListening = false;
+        startBtn.classList.remove('listening');
+        btnText.innerText = "Start Listening";
+        micDot.classList.remove('active');
+        pillDot.classList.remove('capturing');
+        curatedTopic.innerHTML = `<i class="fa fa-pause"></i> Paused.`;
+        sensitivityStatus.innerText = "Tap Start Listening to resume";
+        cycleBarFill.style.width = "0%";
+
+        if (recognition) {
+          try { recognition.abort(); } catch (e) {}
+        }
+        stopTvKeepAwake();
+        clearInterval(cycleTimer);
+        clearTimeout(autoHideTimer);
+        showUI();
+      }
+    }
+
+    // Seamless Crossfade Display
+    function displayPhoto(photoObj) {
+      const url = typeof photoObj === 'string' ? photoObj : photoObj.url;
+      if (!url) return;
+      lastPhotoChangeAt = Date.now();
+
+      if (modeSelect.value === 'cast') {
+        castToChromecast(url);
+      } else {
+        const preloader = new Image();
+        preloader.onload = () => {
+          if (activeLayer === 1) {
+            bg2.style.backgroundImage = `url('${url}')`;
+            bg2.classList.add('active');
+            bg1.classList.remove('active');
+            activeLayer = 2;
+          } else {
+            bg1.style.backgroundImage = `url('${url}')`;
+            bg1.classList.add('active');
+            bg2.classList.remove('active');
+            activeLayer = 1;
+          }
+        };
+        preloader.src = url;
+      }
+    }
+
+    function castToChromecast(url) {
+      if (!castSession) {
+        if (typeof cast !== 'undefined' && cast.framework) {
+          castSession = cast.framework.CastContext.getInstance().getCurrentSession();
+        }
+      }
+      if (!castSession) return;
+
+      const mediaInfo = new chrome.cast.media.MediaInfo(url, 'image/jpeg');
+      const request = new chrome.cast.media.LoadRequest(mediaInfo);
+      castSession.loadMedia(request).catch(e => console.error("Cast failed:", e));
+    }
+
+    async function triggerManualSearch() {
+      const val = manualInput.value.trim();
+      if (!val) return;
+      curatedTopic.innerHTML = `<i class="fa fa-spinner fa-spin"></i> Searching "${val}"...`;
+      manualInput.value = "";
+      await loadKeywordDirectly(val);
+      resetAutoHide(2500);
+    }
+
+    const SAMPLE_THEMES = [
+      "Mountain waterfall", "Golden retriever beach", "Classic muscle car",
+      "Campfire under stars", "Tropical coral reef", "Snowy log cabin",
+      "Hot air balloons", "Japanese zen garden", "Lightning thunderstorm"
+    ];
+
+    function triggerRandomTheme() {
+      const random = SAMPLE_THEMES[Math.floor(Math.random() * SAMPLE_THEMES.length)];
+      manualInput.value = random;
+      triggerManualSearch();
+    }
+
+    function capitalize(str) {
+      if (!str) return "";
+      return str.replace(/\b\w/g, l => l.toUpperCase());
+    }
+  </script>
+</body>
+</html>
