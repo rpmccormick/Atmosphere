@@ -1,4 +1,6 @@
 require('dotenv').config();
+const crypto = require('crypto');
+const fs = require('fs');
 const express = require('express');
 const cors = require('cors');
 const rateLimit = require('express-rate-limit');
@@ -13,6 +15,7 @@ const PORT = process.env.PORT || 3000;
 const GEMINI_API_KEY = (process.env.GEMINI_API_KEY || process.env.ATMOSPHERE_GEMINI_KEY || '').trim();
 const PEXELS_API_KEY = (process.env.PEXELS_API_KEY || '').trim();
 const GEMINI_MODEL = (process.env.GEMINI_MODEL || 'gemini-2.5-flash').trim();
+const ALBUM_CACHE_FILE = path.join(__dirname, '.atmosphere-album-tags.json');
 
 function getClientIp(req) {
     const xff = req.headers['x-forwarded-for'];
@@ -76,7 +79,7 @@ const ATMOSPHERE_STOP_WORDS = new Set([
     "as","ask","asked","asking","at","away","back","bad","be","became","because","become","becomes","been","before",
     "began","behind","being","believe","below","beside","besides","best","better","between","beyond","big","bit",
     "both","bring","brought","but","by","call","called","calling","came","can","cannot","cant","care","cause",
-    "certain","certainly","change","changed","clear","close","come","comes","coming","common","completely","Consider",
+    "certain","certainly","change","changed","clear","close","come","comes","coming","common","completely","consider",
     "could","couldn","course","currently","day","days","decide","decided","definitely","did","didn","different",
     "do","does","doesn","doing","done","don","dont","down","during","each","early","easily","easy","either","else",
     "enough","especially","even","ever","every","everybody","everyone","everything","everywhere","exact","exactly",
@@ -133,6 +136,308 @@ const HARD_BANNED_KEYWORDS = new Set([
     "something","everything","someone","everyone"
 ]);
 
+// ---------------------------------------------------------------------------
+// Zero-OAuth Personal Photo Shared Album Loader + Cached Gemini Vision Indexer
+// ---------------------------------------------------------------------------
+
+const ALLOWED_ALBUM_HOSTS = new Set([
+    'photos.app.goo.gl',
+    'photos.google.com',
+    'www.icloud.com'
+]);
+const ICLOUD_HOST_RE = /^p\d+-sharedstreams\.icloud\.com$/i;
+const GPHOTOS_TUPLE_RE = /\["(https:\/\/lh3\.googleusercontent\.com\/(?:pw\/)?[A-Za-z0-9_-]{20,})",\s*(\d+),\s*(\d+)/g;
+const GPHOTOS_URL_RE = /(https:\/\/lh3\.googleusercontent\.com\/pw\/[A-Za-z0-9_-]{20,})/g;
+
+let persistedPhotoTags = {};
+try {
+    if (fs.existsSync(ALBUM_CACHE_FILE)) {
+        persistedPhotoTags = JSON.parse(fs.readFileSync(ALBUM_CACHE_FILE, 'utf8')) || {};
+    }
+} catch {
+    persistedPhotoTags = {};
+}
+
+function savePersistedPhotoTags() {
+    try {
+        fs.writeFileSync(ALBUM_CACHE_FILE, JSON.stringify(persistedPhotoTags), 'utf8');
+    } catch {
+        // Ignore non-fatal cache persistence errors
+    }
+}
+
+// Memory cache of loaded albums keyed by normalized URL (TTL 30m)
+const loadedAlbums = new Map();
+
+function isAllowedPersonalAlbumUrl(rawUrl) {
+    try {
+        const parsed = new URL(String(rawUrl || '').trim());
+        if (parsed.protocol !== 'https:' || !parsed.hostname) return false;
+        const host = parsed.hostname.toLowerCase();
+        return ALLOWED_ALBUM_HOSTS.has(host) || ICLOUD_HOST_RE.test(host);
+    } catch {
+        return false;
+    }
+}
+
+async function safeFetchAlbumHtml(startUrl) {
+    let current = String(startUrl).trim();
+    for (let hop = 0; hop < 5; hop++) {
+        if (!isAllowedPersonalAlbumUrl(current)) {
+            throw new Error('Personal album link must be an https:// Google Photos or iCloud shared album URL.');
+        }
+        const res = await fetch(current, {
+            redirect: 'manual',
+            headers: {
+                'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AtmosphereOSS/1.1',
+                'Accept': 'text/html,application/xhtml+xml'
+            }
+        });
+        if (res.status >= 300 && res.status < 400) {
+            const loc = res.headers.get('location');
+            if (!loc) throw new Error('Redirect missing Location header');
+            current = new URL(loc, current).toString();
+            continue;
+        }
+        if (!res.ok) {
+            throw new Error(`Album HTTP ${res.status}`);
+        }
+        return await res.text();
+    }
+    throw new Error('Too many redirects while loading shared album');
+}
+
+function parseGooglePhotosAlbumHtml(html, maxPhotos = 100) {
+    const landscape = [];
+    const other = [];
+    const seen = new Set();
+
+    let match;
+    GPHOTOS_TUPLE_RE.lastIndex = 0;
+    while ((match = GPHOTOS_TUPLE_RE.exec(html)) !== null) {
+        const baseUrl = match[1];
+        if (seen.has(baseUrl)) continue;
+        seen.add(baseUrl);
+        const width = Number(match[2]) || 0;
+        const height = Number(match[3]) || 0;
+        const fullUrl = `${baseUrl}=w1920-h1080`;
+        if (width >= height * 0.8) {
+            landscape.push(fullUrl);
+        } else {
+            other.push(fullUrl);
+        }
+        if (landscape.length + other.length >= maxPhotos) break;
+    }
+
+    if (seen.size === 0) {
+        GPHOTOS_URL_RE.lastIndex = 0;
+        while ((match = GPHOTOS_URL_RE.exec(html)) !== null) {
+            const baseUrl = match[1];
+            if (!seen.has(baseUrl)) {
+                seen.add(baseUrl);
+                landscape.push(`${baseUrl}=w1920-h1080`);
+                if (landscape.length >= maxPhotos) break;
+            }
+        }
+    }
+    return [...landscape, ...other].slice(0, maxPhotos);
+}
+
+async function fetchIcloudSharedAlbumUrls(albumUrl, maxPhotos = 60) {
+    const parsed = new URL(albumUrl);
+    const token = (parsed.hash || '').replace(/^#/, '').split(';')[0].trim();
+    if (!/^[A-Za-z0-9]{10,32}$/.test(token)) return [];
+    let host = 'p01-sharedstreams.icloud.com';
+    let streamData = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+        const res = await fetch(`https://${host}/${token}/sharedstreams/webstream`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ streamCtag: null })
+        });
+        if (res.status === 330) {
+            const redirectBody = await res.json();
+            const nextHost = String(redirectBody['X-Apple-MMe-Host'] || '');
+            if (ICLOUD_HOST_RE.test(nextHost)) {
+                host = nextHost;
+                continue;
+            }
+            return [];
+        }
+        if (!res.ok) return [];
+        streamData = await res.json();
+        break;
+    }
+    if (!streamData || !Array.isArray(streamData.photos)) return [];
+    const guids = streamData.photos.slice(0, maxPhotos).map(p => p.photoGuid).filter(Boolean);
+    if (guids.length === 0) return [];
+
+    const assetRes = await fetch(`https://${host}/${token}/sharedstreams/webasseturls`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ photoGuids: guids })
+    });
+    if (!assetRes.ok) return [];
+    const assetData = await assetRes.json();
+    const items = assetData.items || {};
+    const locations = assetData.locations || {};
+    const urls = [];
+    for (const item of Object.values(items)) {
+        const loc = locations[item.url_location] || {};
+        const hosts = loc.hosts || [];
+        if ((loc.scheme || 'https') === 'https' && hosts.length > 0 && item.url_path) {
+            urls.push(`https://${hosts[0]}${item.url_path}`);
+        }
+    }
+    return urls.slice(0, maxPhotos);
+}
+
+async function indexAlbumPhotosInBackground(albumEntry, clientIp) {
+    if (!GEMINI_API_KEY || albumEntry.indexing) return;
+    const untagged = albumEntry.photos.filter(p => (!p.tags || p.tags.length === 0) && !p.caption).slice(0, 24);
+    if (untagged.length === 0) return;
+
+    albumEntry.indexing = true;
+    try {
+        for (let i = 0; i < untagged.length; i += 6) {
+            if (!canUseAtmosphereAi(clientIp)) break;
+            const batch = untagged.slice(i, i + 6);
+            const parts = [{
+                text: 'For each numbered photo (0..N-1), return concise visual tags and a short 6-10 word caption as JSON: {"items":[{"idx":0,"caption":"golden retriever running on beach","tags":["dog","golden retriever","beach","ocean"]}]}'
+            }];
+            const loaded = [];
+            for (const photo of batch) {
+                try {
+                    const imgRes = await fetch(photo.thumbUrl, { headers: { 'User-Agent': 'AtmosphereOSS/1.1' } });
+                    if (!imgRes.ok) continue;
+                    const buf = Buffer.from(await imgRes.arrayBuffer());
+                    if (buf.length > 300000) continue;
+                    parts.push({
+                        inline_data: {
+                            mime_type: 'image/jpeg',
+                            data: buf.toString('base64')
+                        }
+                    });
+                    loaded.push(photo);
+                } catch {
+                    // skip failed thumbnail
+                }
+            }
+            if (loaded.length === 0) continue;
+            try {
+                const gemUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(GEMINI_MODEL)}:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`;
+                const gRes = await fetch(gemUrl, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        contents: [{ role: 'user', parts }],
+                        generationConfig: { temperature: 0.1, responseMimeType: 'application/json' }
+                    })
+                });
+                if (!gRes.ok) continue;
+                const gData = await gRes.json();
+                const txt = gData?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
+                const parsed = JSON.parse(txt);
+                for (const entry of (parsed.items || [])) {
+                    const idx = Number(entry.idx);
+                    if (idx >= 0 && idx < loaded.length) {
+                        const target = loaded[idx];
+                        target.caption = String(entry.caption || '').trim().toLowerCase();
+                        target.tags = Array.isArray(entry.tags)
+                            ? entry.tags.map(t => String(t).trim().toLowerCase()).filter(Boolean)
+                            : [];
+                        persistedPhotoTags[target.id] = { caption: target.caption, tags: target.tags };
+                    }
+                }
+            } catch {
+                // continue next batch
+            }
+        }
+        savePersistedPhotoTags();
+    } finally {
+        albumEntry.indexing = false;
+    }
+}
+
+async function getOrLoadPersonalAlbum(albumUrl, clientIp) {
+    const clean = String(albumUrl || '').trim();
+    if (!clean) return null;
+    if (!isAllowedPersonalAlbumUrl(clean)) {
+        throw new Error('Personal album URL must be an https:// Google Photos or iCloud shared link.');
+    }
+    const existing = loadedAlbums.get(clean);
+    if (existing && (Date.now() - existing.loadedAt) < 30 * 60 * 1000) {
+        return existing;
+    }
+
+    const parsed = new URL(clean);
+    let urls = [];
+    if (parsed.hostname.toLowerCase().includes('icloud.com')) {
+        urls = await fetchIcloudSharedAlbumUrls(clean);
+    } else {
+        const html = await safeFetchAlbumHtml(clean);
+        urls = parseGooglePhotosAlbumHtml(html);
+    }
+
+    const photos = urls.map(u => {
+        const base = u.split('=')[0];
+        const id = crypto.createHash('sha256').update(base).digest('hex').slice(0, 16);
+        const cached = persistedPhotoTags[id] || {};
+        return {
+            id,
+            url: u,
+            thumbUrl: base.includes('googleusercontent.com') ? `${base}=w320-h240` : u,
+            caption: cached.caption || '',
+            tags: Array.isArray(cached.tags) ? cached.tags : []
+        };
+    });
+
+    const entry = { url: clean, loadedAt: Date.now(), photos, indexing: false };
+    loadedAlbums.set(clean, entry);
+    if (photos.length > 0 && GEMINI_API_KEY) {
+        indexAlbumPhotosInBackground(entry, clientIp).catch(() => {});
+    }
+    return entry;
+}
+
+function matchPersonalPhotos(albumEntry, keyword, topicRoot = '') {
+    if (!albumEntry || !Array.isArray(albumEntry.photos) || albumEntry.photos.length === 0) {
+        return [];
+    }
+    const terms = new Set(
+        `${keyword} ${topicRoot}`
+            .toLowerCase()
+            .split(/[^a-z0-9]+/)
+            .filter(w => w.length >= 3 && !ATMOSPHERE_STOP_WORDS.has(w))
+    );
+    if (terms.size === 0) return [];
+
+    const scored = [];
+    for (const p of albumEntry.photos) {
+        const capWords = new Set(String(p.caption || '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean));
+        const tagWords = new Set();
+        for (const t of (p.tags || [])) {
+            for (const tw of String(t).toLowerCase().split(/[^a-z0-9]+/)) {
+                if (tw) tagWords.add(tw);
+            }
+        }
+        let score = 0;
+        for (const term of terms) {
+            if (tagWords.has(term)) score += 3;
+            if (capWords.has(term)) score += 2;
+        }
+        const rootClean = String(topicRoot || '').toLowerCase().trim();
+        if (rootClean && (tagWords.has(rootClean) || capWords.has(rootClean))) {
+            score += 3;
+        }
+        if (score >= 2) {
+            scored.push({ score, url: p.url });
+        }
+    }
+    scored.sort((a, b) => b.score - a.score);
+    return scored.slice(0, 5).map(s => s.url);
+}
+
 async function callGeminiJson(systemPrompt, userMessage) {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(GEMINI_MODEL)}:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`;
     const res = await fetch(url, {
@@ -161,7 +466,7 @@ async function fetchPexelsImages(query) {
     const pexelsRes = await fetch(pexelsUrl, {
         headers: {
             'Authorization': PEXELS_API_KEY,
-            'User-Agent': 'AtmosphereOSS/1.0'
+            'User-Agent': 'AtmosphereOSS/1.1'
         }
     });
     if (!pexelsRes.ok) return [];
@@ -172,10 +477,10 @@ async function fetchPexelsImages(query) {
         .slice(0, 5);
 }
 
-async function fetchWikipediaImages(wikiQuery, fallbackKeyword = '') {
+async function fetchWikipediaImages(wikiQuery) {
     try {
         const searchUrl = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(wikiQuery)}&utf8=&format=json&srlimit=3`;
-        const searchRes = await fetch(searchUrl, { headers: { 'User-Agent': 'AtmosphereOSS/1.0 (https://svsrva.com)' } });
+        const searchRes = await fetch(searchUrl, { headers: { 'User-Agent': 'AtmosphereOSS/1.1 (https://svsrva.com)' } });
         if (!searchRes.ok) return [];
         const searchData = await searchRes.json();
         const hits = searchData?.query?.search || [];
@@ -184,7 +489,7 @@ async function fetchWikipediaImages(wikiQuery, fallbackKeyword = '') {
         const results = [];
         for (const hit of hits.slice(0, 2)) {
             const summaryUrl = `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(hit.title)}`;
-            const sumRes = await fetch(summaryUrl, { headers: { 'User-Agent': 'AtmosphereOSS/1.0 (https://svsrva.com)' } });
+            const sumRes = await fetch(summaryUrl, { headers: { 'User-Agent': 'AtmosphereOSS/1.1 (https://svsrva.com)' } });
             if (!sumRes.ok) continue;
             const sumData = await sumRes.json();
             const img = sumData?.originalimage?.source || sumData?.thumbnail?.source;
@@ -198,36 +503,78 @@ async function fetchWikipediaImages(wikiQuery, fallbackKeyword = '') {
     }
 }
 
+// POST /api/atmosphere/album - Load & index a Google Photos / iCloud shared album link
+app.post('/api/atmosphere/album', atmosphereLimiter, async (req, res) => {
+    const clientIp = getClientIp(req);
+    try {
+        const albumUrl = String((req.body && (req.body.album_url || req.body.url)) || '').trim();
+        if (!albumUrl) {
+            return res.json({ success: true, count: 0, images: [], indexed_count: 0 });
+        }
+        const entry = await getOrLoadPersonalAlbum(albumUrl, clientIp);
+        const images = (entry ? entry.photos : []).map(p => p.url);
+        const indexedCount = (entry ? entry.photos : []).filter(p => (p.tags && p.tags.length > 0) || p.caption).length;
+        return res.json({
+            success: true,
+            count: images.length,
+            indexed_count: indexedCount,
+            indexing: Boolean(entry && entry.indexing),
+            images: images.slice(0, 100)
+        });
+    } catch (err) {
+        return res.status(400).json({ success: false, error: err.message });
+    }
+});
+
 // POST /api/atmosphere/curate - Intelligent Conversation-to-Photo & Smart Q&A Curation
 app.post('/api/atmosphere/curate', atmosphereLimiter, async (req, res) => {
     const reqStart = Date.now();
     const clientIp = getClientIp(req);
 
     try {
-        const {
-            text = '',
-            context = '',
-            recent_keywords = [],
-            sensitivity = 'normal',
-            direct_query = null
-        } = req.body || {};
+        const body = req.body || {};
+        const rawText = body.transcript || body.text || '';
+        const context = body.context || '';
+        const rawRecent = Array.isArray(body.recent_keywords)
+            ? body.recent_keywords
+            : (Array.isArray(body.recentKeywords) ? body.recentKeywords : []);
+        const sensitivity = body.sensitivity || 'normal';
+        const directQuery = body.direct_query || body.keyword || null;
+        const personalAlbumUrl = String(body.personal_album_url || body.personalAlbumUrl || '').trim();
+
+        let albumEntry = null;
+        if (personalAlbumUrl && isAllowedPersonalAlbumUrl(personalAlbumUrl)) {
+            try {
+                albumEntry = await getOrLoadPersonalAlbum(personalAlbumUrl, clientIp);
+            } catch {
+                albumEntry = null;
+            }
+        }
 
         const recentSet = new Set(
-            (Array.isArray(recent_keywords) ? recent_keywords : [])
+            rawRecent
                 .map(k => String(k).toLowerCase().trim())
                 .filter(Boolean)
         );
 
-        if (direct_query && typeof direct_query === 'string' && direct_query.trim().length > 0) {
-            const q = direct_query.trim();
-            let images = await fetchPexelsImages(q);
-            if (images.length === 0) {
-                images = await fetchWikipediaImages(q);
+        if (directQuery && typeof directQuery === 'string' && directQuery.trim().length > 0) {
+            const q = directQuery.trim();
+            let source = 'stock';
+            let images = matchPersonalPhotos(albumEntry, q, q);
+            if (images.length > 0) {
+                source = 'personal';
+            } else {
+                images = await fetchPexelsImages(q);
+                if (images.length === 0) {
+                    images = await fetchWikipediaImages(q);
+                    source = 'wikipedia';
+                }
             }
             return res.json({
                 success: true,
                 matched: images.length > 0,
                 query: q,
+                source,
                 score: 10,
                 count: images.length,
                 images,
@@ -236,7 +583,7 @@ app.post('/api/atmosphere/curate', atmosphereLimiter, async (req, res) => {
             });
         }
 
-        const cleanText = String(text || '').trim();
+        const cleanText = String(rawText || '').trim();
         const cleanContext = String(context || '').trim();
         if (cleanText.length < 3) {
             return res.json({ success: true, matched: false, quieter_candidates: [] });
@@ -271,7 +618,7 @@ Return a candidate with:
 
 MODE 2 (NORMAL CONVERSATION) — EXTRACT ALL CONCRETE VISUAL NOUNS, PHRASES & BRANDS:
 Extract EVERY concrete visual noun, object, animal/pet, place, brand, band, or vivid phrase (up to 3 candidates, ordered best-first) that was ACTUALLY SPOKEN in the latest transcript.
-Leave "wiki_query": null for normal everyday things so we use high-res Pexels photography; ONLY set "wiki_query" for specific proper nouns or Mode 1 answers.
+Leave "wiki_query": null for normal everyday things so we use personal/Pexels photography; ONLY set "wiki_query" for specific proper nouns or Mode 1 answers.
 
 Output ONLY valid JSON:
 {"candidates": [{"keyword": "visual search phrase", "fallback": "simple 2-word backup", "topic_root": "ring", "wiki_query": null, "is_answer": false, "answer_label": null, "score": 9}]}`;
@@ -342,15 +689,28 @@ Output ONLY valid JSON:
 
         let chosen = null;
         let images = [];
+        let chosenSource = 'stock';
         let remainingQueue = [];
 
         for (let i = 0; i < qualifying.length; i++) {
             const cand = qualifying[i];
             let found = [];
-            if (cand.is_answer || cand.wiki_query) {
-                found = await fetchWikipediaImages(cand.wiki_query || cand.keyword, cand.keyword);
+            let source = 'stock';
+
+            // Check Personal Photo Album first for Mode 2 conversational memories!
+            if (!cand.is_answer && !cand.wiki_query && albumEntry) {
+                const personalHits = matchPersonalPhotos(albumEntry, cand.keyword, cand.topic_root || '');
+                if (personalHits.length > 0) {
+                    found = personalHits;
+                    source = 'personal';
+                }
             }
-            if (found.length < 5) {
+
+            if (found.length === 0 && (cand.is_answer || cand.wiki_query)) {
+                found = await fetchWikipediaImages(cand.wiki_query || cand.keyword);
+                if (found.length > 0) source = 'wikipedia';
+            }
+            if (found.length < 5 && source !== 'personal') {
                 let pexelsImgs = await fetchPexelsImages(cand.keyword);
                 if (pexelsImgs.length === 0 && cand.fallback) {
                     pexelsImgs = await fetchPexelsImages(cand.fallback);
@@ -361,9 +721,11 @@ Output ONLY valid JSON:
             }
             if (found.length === 0 && !cand.is_answer && !cand.wiki_query) {
                 found = await fetchWikipediaImages(cand.keyword);
+                if (found.length > 0) source = 'wikipedia';
             }
             if (found.length > 0) {
                 chosen = cand;
+                chosenSource = source;
                 images = found.slice(0, 5);
                 remainingQueue = qualifying.slice(i + 1);
                 break;
@@ -378,6 +740,7 @@ Output ONLY valid JSON:
             success: true,
             matched: true,
             query: chosen.keyword,
+            source: chosenSource,
             topic_root: chosen.topic_root || null,
             is_answer: Boolean(chosen.is_answer),
             answer_label: chosen.answer_label || null,
@@ -414,6 +777,7 @@ app.get('/api/atmosphere/status', (req, res) => {
         service: 'Atmosphere Ambient Visual Curator',
         gemini_configured: Boolean(GEMINI_API_KEY),
         pexels_configured: Boolean(PEXELS_API_KEY),
+        personal_albums_supported: true,
         uptime_seconds: Math.round(process.uptime())
     });
 });
@@ -424,6 +788,10 @@ app.get('/', (req, res) => {
 
 app.use(express.static(path.join(__dirname, 'public')));
 
-app.listen(PORT, () => {
-    console.log(`Atmosphere server listening on http://localhost:${PORT}`);
-});
+if (require.main === module) {
+    app.listen(PORT, () => {
+        console.log(`Atmosphere server listening on http://localhost:${PORT}`);
+    });
+}
+
+module.exports = { app, isAllowedPersonalAlbumUrl, parseGooglePhotosAlbumHtml, matchPersonalPhotos };
