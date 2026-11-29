@@ -4,23 +4,23 @@
   <meta charset="UTF-8">
   <title>Atmosphere — AI Ambient Visuals for Gatherings</title>
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-  <meta name="description" content="AI Ambient visual curator for gatherings. Listens in 5-second bursts and projects relevant high-resolution photography on-device or via Google Cast to your TV.">
+  <meta name="description" content="Fluid AI photo director for gatherings. Listens continuously, cuts immediately on subject shifts, answers trivia visually, and projects curated photography on-device or via Google Cast.">
   <link rel="icon" type="image/x-icon" href="/favicon.ico">
-  
+
   <!-- FontAwesome & Google Fonts -->
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/4.7.0/css/font-awesome.min.css">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=Playfair+Display:ital,wght@0,600;1,400&display=swap" rel="stylesheet">
-  
+
   <!-- Google Cast SDK -->
   <script src="https://www.gstatic.com/cv/js/sender/v1/cast_sender.js?loadCastFramework=1"></script>
 
   <style>
     * { box-sizing: border-box; }
-    body, html { 
-      margin: 0; padding: 0; width: 100%; height: 100%; 
-      background: #030712; color: #fff; font-family: 'Plus Jakarta Sans', sans-serif; 
+    body, html {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      background: #030712; color: #fff; font-family: 'Plus Jakarta Sans', sans-serif;
       overflow: hidden; user-select: none;
     }
 
@@ -28,40 +28,37 @@
     .bg-layer {
       position: absolute; top: 0; left: 0; width: 100%; height: 100%;
       background-size: cover; background-position: center; background-repeat: no-repeat;
-      transition: opacity 1.2s cubic-bezier(0.4, 0, 0.2, 1), transform 10s ease-out;
+      transition: opacity 1.1s cubic-bezier(0.4, 0, 0.2, 1), transform 10s ease-out;
       opacity: 0; transform: scale(1.0);
     }
     .bg-layer.active {
       opacity: 1; transform: scale(1.03);
     }
-    
-    /* Subtle vignette for high-end television display look */
+
     #vignette {
       position: absolute; top: 0; left: 0; width: 100%; height: 100%;
       box-shadow: inset 0 0 100px rgba(0,0,0,0.65);
       pointer-events: none; z-index: 2;
     }
 
-    /* UI Overlay Layer */
     #ui-layer {
       position: absolute; top: 0; left: 0; width: 100%; height: 100%;
       display: flex; flex-direction: column; align-items: center; justify-content: center;
       z-index: 10; background: radial-gradient(circle at center, rgba(15, 23, 42, 0.82) 0%, rgba(2, 6, 23, 0.94) 100%);
       transition: opacity 0.6s cubic-bezier(0.4, 0, 0.2, 1);
-      padding: 24px; text-align: center;
+      padding: 16px; text-align: center;
     }
     #ui-layer.hidden {
       opacity: 0; pointer-events: none;
     }
 
-    /* Ambient Card */
     .ambient-card {
       background: rgba(30, 41, 59, 0.72);
       backdrop-filter: blur(20px);
       -webkit-backdrop-filter: blur(20px);
       border: 1px solid rgba(255, 255, 255, 0.12);
       border-radius: 20px;
-      padding: 32px 36px;
+      padding: 28px 24px;
       max-width: 480px; width: 100%;
       box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.7), 0 0 35px rgba(2, 132, 199, 0.2);
     }
@@ -73,12 +70,12 @@
       color: #38bdf8;
       padding: 5px 14px; border-radius: 9999px;
       font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 1px;
-      margin-bottom: 14px;
+      margin-bottom: 12px;
     }
 
     h1.app-title {
       font-family: 'Playfair Display', serif;
-      font-size: 38px; font-weight: 600;
+      font-size: 36px; font-weight: 600;
       letter-spacing: -0.5px;
       margin: 0 0 8px 0;
       background: linear-gradient(135deg, #ffffff 0%, #cbd5e1 100%);
@@ -87,12 +84,11 @@
     }
 
     .app-subtitle {
-      font-size: 13.5px; color: #94a3b8; line-height: 1.5; margin-bottom: 24px;
+      font-size: 13px; color: #94a3b8; line-height: 1.5; margin-bottom: 20px;
     }
 
-    /* Cast Icon */
     .cast-wrapper {
-      margin-bottom: 16px; display: flex; justify-content: center; align-items: center; gap: 12px;
+      margin-bottom: 14px; display: flex; justify-content: center; align-items: center; gap: 12px;
     }
     google-cast-launcher {
       display: inline-block; width: 44px; height: 44px; vertical-align: middle;
@@ -100,9 +96,8 @@
       cursor: pointer;
     }
 
-    /* Controls */
     .control-row {
-      display: flex; flex-direction: column; gap: 12px; margin-bottom: 18px;
+      display: flex; flex-direction: column; gap: 12px; margin-bottom: 16px;
     }
     select.mode-select {
       width: 100%; padding: 13px 16px;
@@ -135,12 +130,11 @@
       box-shadow: 0 4px 18px rgba(225, 29, 72, 0.4);
     }
 
-    /* Manual topic row */
     .manual-row {
-      display: flex; gap: 8px; margin-top: 10px;
+      display: flex; gap: 8px; margin-top: 8px;
     }
     .manual-input {
-      flex: 1; padding: 10px 14px;
+      flex: 1; min-width: 0; padding: 10px 12px;
       background: rgba(15, 23, 42, 0.7);
       border: 1px solid rgba(255, 255, 255, 0.15);
       border-radius: 8px; color: #fff; font-size: 13px; font-family: inherit;
@@ -149,18 +143,17 @@
     .btn-subtle {
       background: rgba(255, 255, 255, 0.08);
       border: 1px solid rgba(255, 255, 255, 0.15);
-      color: #e2e8f0; padding: 10px 14px; border-radius: 8px;
+      color: #e2e8f0; padding: 10px 12px; border-radius: 8px;
       font-size: 12.5px; font-weight: 600; cursor: pointer;
-      display: inline-flex; align-items: center; gap: 6px;
+      display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0;
       transition: all 0.2s;
     }
     .btn-subtle:hover {
       background: rgba(255, 255, 255, 0.16); color: #fff;
     }
 
-    /* Status & Speech Ticker */
     .status-box {
-      margin-top: 20px; padding-top: 18px; border-top: 1px solid rgba(255, 255, 255, 0.1);
+      margin-top: 18px; padding-top: 16px; border-top: 1px solid rgba(255, 255, 255, 0.1);
     }
     .curated-topic-badge {
       font-size: 13.5px; font-weight: 700; color: #38bdf8;
@@ -181,10 +174,9 @@
     }
     .cycle-bar-fill {
       width: 0%; height: 100%; background: linear-gradient(90deg, #f43f5e, #38bdf8);
-      transition: width 0.2s linear;
+      transition: width 0.25s linear;
     }
 
-    /* Ambient Pulsing Wave (when listening) */
     .mic-pulse {
       display: inline-block; width: 8px; height: 8px; border-radius: 50%;
       background: #10b981; margin-right: 6px;
@@ -200,7 +192,6 @@
       100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(225, 29, 72, 0); }
     }
 
-    /* Floating Tap-to-wake indicator in ambient mode */
     #tap-indicator {
       position: absolute; bottom: 20px; right: 20px;
       font-size: 11px; color: rgba(255,255,255,0.45);
@@ -209,7 +200,6 @@
       transition: opacity 0.5s;
     }
 
-    /* Topic Pill on Active Stage */
     #ambient-topic-pill {
       position: absolute; bottom: 20px; left: 20px;
       background: rgba(15, 23, 42, 0.72);
@@ -219,7 +209,7 @@
       color: #f8fafc; font-size: 13px; font-weight: 600;
       display: flex; align-items: center; gap: 8px;
       z-index: 5; opacity: 0; transition: opacity 0.8s ease-in-out;
-      max-width: calc(100% - 170px);
+      max-width: calc(100% - 160px);
     }
     #ambient-topic-pill.visible { opacity: 0.92; }
     #ambient-topic-pill:hover { opacity: 1; }
@@ -228,10 +218,10 @@
       margin-left: 6px; padding-left: 8px;
       border-left: 1px solid rgba(255,255,255,0.18);
       white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-      max-width: 240px;
+      max-width: 220px;
     }
     #pillDot {
-      width: 8px; height: 8px; border-radius: 50%; background: #38bdf8; display: inline-block;
+      width: 8px; height: 8px; border-radius: 50%; background: #38bdf8; display: inline-block; flex-shrink: 0;
     }
     #pillDot.capturing {
       background: #f43f5e; box-shadow: 0 0 8px #f43f5e;
@@ -245,7 +235,7 @@
   <div id="bg2" class="bg-layer"></div>
   <div id="vignette"></div>
 
-  <!-- Ambient Topic Tag (Shown subtly in corner during playback) -->
+  <!-- Ambient Topic Tag -->
   <div id="ambient-topic-pill">
     <span id="pillDot"></span>
     <span id="topicPillText">Listening...</span>
@@ -258,11 +248,11 @@
   <div id="ui-layer">
     <div class="ambient-card">
       <div class="brand-badge">
-        <i class="fa fa-television"></i> SVS RVA • Atmosphere v6.6
+        <i class="fa fa-television"></i> SVS RVA • Atmosphere v6.8
       </div>
       <h1 class="app-title">Atmosphere</h1>
       <div class="app-subtitle">
-        Continuous live listening — answers questions &amp; debates visually, or curates the best phrase, brand, or noun every 7 seconds.
+        Fluid AI Photo Director — cuts immediately when conversation shifts, answers trivia visually, and never sticks on stale photos.
       </div>
 
       <div class="cast-wrapper">
@@ -282,7 +272,7 @@
       </div>
 
       <div class="manual-row">
-        <input type="text" id="manualInput" class="manual-input" placeholder="Or type a phrase (e.g. Legs on fire, Driveway)..." onkeydown="if(event.key==='Enter') triggerManualSearch()">
+        <input type="text" id="manualInput" class="manual-input" placeholder="Or type a phrase (e.g. Hot air balloon)..." onkeydown="if(event.key==='Enter') triggerManualSearch()">
         <button type="button" class="btn-subtle" onclick="triggerManualSearch()" title="Search custom topic">
           <i class="fa fa-search"></i>
         </button>
@@ -291,7 +281,7 @@
         </button>
       </div>
 
-      <div class="manual-row" style="margin-top: 8px;">
+      <div class="manual-row">
         <input type="url" id="albumInput" class="manual-input" placeholder="Optional: Google Photos / iCloud shared album link..." onkeydown="if(event.key==='Enter') linkPersonalAlbum()">
         <button type="button" class="btn-subtle" onclick="linkPersonalAlbum()" title="Link personal shared photo album">
           <i class="fa fa-camera"></i> Link
@@ -307,7 +297,7 @@
           <i class="fa fa-compass"></i> Select mode and tap Start.
         </div>
         <div id="sensitivityStatus" class="sensitivity-sub">
-          Smart Q&amp;A Resolver &bull; 7s Rolling Buffer Display
+          Fluid Director (5s–20s) &bull; Instant Subject-Shift Cuts
         </div>
         <div id="liveTicker" class="spoken-ticker"></div>
         <div class="cycle-bar-bg">
@@ -320,38 +310,127 @@
   <script>
     let isListening = false;
     let castSession = null;
-    let activeLayer = 1; // 1 or 2 for seamless crossfading
+    let activeLayer = 1;
     let wakeLockSentinel = null;
 
-    // --- CONTINUOUS LISTENING + SMART Q&A + DECOUPLED DISPLAY ENGINE (v6.5) ---
+    // --- FLUID AI PHOTO DIRECTOR v3 (5.0s min / 20.0s max, 1-photo default, fast off-topic decay) ---
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    let recognition = null;
-    let cycleTick = 0;             // 0..35 (200ms ticks -> 35 ticks = 7.0s display cycle)
-    const TICKS_PER_CYCLE = 35;    // 7.0 seconds per evaluation/display cycle
-    let rollingBuffer = [];        // Completed phrases from prior silence-ended sessions
-    let sessionWords = [];         // Words in the currently active continuous recognition session
-    let consumedWordCount = 0;     // Pointer of how many words in sessionWords have already been harvested
-    let carryOverTail = "";        // Up to 2 trailing words carried across boundary if no match occurred
-    let recentContextChunks = [];  // Last 3 spoken chunks (~25s context for understanding full questions/debates)
-    let isCurating = false;        // Prevents overlapping curate calls
+    const MIN_DWELL_MS = 5000;
+    const MAX_DWELL_MS = 20000;
+    const AMBIENT_CUT_FLOOR_MS = 2000;
 
-    // Topic & Photo State
-    const MAX_PHOTOS_PER_TOPIC = 3;
+    const SUBJECT_STOP_WORDS = new Set([
+      "a","an","and","at","by","for","from","in","into","near","of","on","or","over","some","the","to",
+      "two","three","with","modern","vintage","cute","beautiful","colorful","bright","dark","warm",
+      "golden","hour","view","photo","close","up","little","big","large","small","huge","giant","fresh","classic"
+    ]);
+    const FILLER_WORDS = new Set([
+      "a","about","above","across","actually","after","afternoon","again","against","aha","ahh","all","almost",
+      "along","already","also","although","always","am","allowed","among","an","and","another","any","anybody",
+      "anyone","anything","anyway","anyways","anywhere","are","arent","around","as","at","awesome","back","bad",
+      "basically","be","because","been","before","behind","being","believe","believed","below","between","beyond",
+      "both","bro","but","by","bye","came","can","cant","cannot","cause","certainly","check","closed","come",
+      "comes","coming","cool","correct","could","couldnt","crazy","dang","darn","definitely","did","didnt",
+      "different","do","does","doesnt","doing","dont","done","down","dude","during","each","early","eat","eating",
+      "either","else","enough","even","evening","ever","every","everybody","everyone","everything","everywhere",
+      "exactly","excuse","far","fast","favorite","feel","feeling","feels","felt","few","find","finding","finds",
+      "fine","first","folks","for","forward","found","friday","from","funny","gave","get","gets","getting","give",
+      "given","gives","giving","go","god","goes","going","gone","good","gosh","got","gotta","gotten","great",
+      "guess","guessed","guy","guys","had","hadnt","happen","happened","has","hasnt","have","havent","having",
+      "he","hed","hell","hes","heck","hello","her","here","heres","hers","herself","hey","hi","him","himself",
+      "his","hmm","hold","hour","hours","how","hows","however","huh","i","id","ill","im","ive","if","in","indeed",
+      "instead","into","is","isnt","it","itll","its","itself","just","keep","keeping","keeps","kept","kind",
+      "kinda","knew","know","knowing","known","knows","last","late","later","least","less","let","lets","like",
+      "liked","likely","literally","little","lol","long","look","looked","looking","looks","lot","lots","made",
+      "make","makes","making","man","many","may","maybe","me","mean","meaning","means","meant","might","mine",
+      "minute","minutes","monday","month","months","more","morning","most","mostly","much","must","my","myself",
+      "nah","near","nearly","need","needed","needing","needs","neither","never","new","next","nice","no","nobody",
+      "none","nope","nor","not","nothing","now","nowhere","of","off","often","oh","ok","okay","old","on","once",
+      "one","ones","only","onto","ooh","open","or","other","others","ought","our","ours","ourselves","out","over",
+      "own","part","people","perhaps","person","personal","place","play","played","playing","please","plus",
+      "point","pretty","probably","put","puts","putting","quite","rather","ready","real","really","right","round",
+      "said","same","saturday","saw","say","saying","says","second","seconds","see","seeing","seem","seemed",
+      "seems","seen","sees","seriously","several","shall","she","shed","shell","shes","should","shouldnt","since",
+      "so","some","somebody","somehow","someone","something","sometimes","somewhere","soon","sorry","sort","sorta",
+      "start","started","still","stop","stopped","stuff","such","sunday","super","sure","take","taken","takes",
+      "taking","talk","talked","talking","talks","tell","telling","tells","thank","thanks","that","thatll","thats",
+      "the","their","theirs","them","themselves","then","there","theres","these","they","theyd","theyll","theyre",
+      "theyve","thing","things","think","thinking","thinks","third","this","those","though","thought","three",
+      "through","thursday","till","time","times","to","today","together","told","tomorrow","tonight","too","took",
+      "totally","toward","towards","tried","tries","true","truly","try","trying","tuesday","turn","turned","two",
+      "uh","um","under","unless","until","up","upon","us","use","used","uses","using","usually","very","wait",
+      "waiting","walk","walked","walking","wanna","want","wanted","wanting","wants","was","wasnt","watch",
+      "watching","way","ways","we","wed","well","were","weve","wednesday","week","weeks","weird","went","werent",
+      "what","whats","whatever","when","whenever","where","wheres","wherever","whether","which","while","who",
+      "whos","whoa","whole","whom","whose","why","will","with","within","without","wont","wonder","word","words",
+      "work","worked","working","works","would","wouldnt","wow","wrong","ya","yall","yeah","year","years","yep",
+      "yes","yesterday","yet","you","youd","youll","youre","youve","your","yours","yourself","yourselves"
+    ]);
+    const AMBIGUOUS_SINGLE = new Set([
+      "launch","camera","cameras","photo","photos","picture","pictures","image","images","video","videos",
+      "screen","television","light","lights","sound","voice","music","house","living","phrase","phrases",
+      "bathroom","toilet","restroom","microphone","dirty","therapy","blowing","catching","crowded"
+    ]);
+    const SHORT_VALID = new Set(["ox","rv","dj","uk","la","dc","ny","tv","ai"]);
+    const DISMISS_CUE_RE = /\b(?:next\s+(?:photo|picture|image|slide|one)|change\s+(?:the\s+)?(?:photo|picture|image|it)|different\s+(?:photo|picture|image|one)|skip\s+(?:this\s+)?(?:photo|picture|image|one)?|another\s+(?:photo|picture|one)|(?:wrong|bad|same)\s+(?:photo|picture|image)|still\s+(?:quite\s+)?the\s+same|get\s+off\s+this\s+(?:photo|picture|one)?)\b/i;
+    const META_COMPLAINT_RE = /\b(?:not\s+working|stop\s+this\s+thing|why\s+is\s+it\s+showing|stuck\s+on\s+(?:this|that|the))\b/i;
+
+    const DISCOVERY_THEMES = [
+      "snow leopard Himalayan ridge", "sea turtle gliding coral reef", "red fox snowy pine forest",
+      "hummingbird hovering tropical hibiscus", "manta ray ocean sunbeams", "bald eagle misty fjord",
+      "puffin coastal basalt cliffs", "monarch butterflies sunlit grove", "bioluminescent jellyfish deep sea",
+      "wild horses running canyon dust", "amalfi cliffside village dusk", "kyoto bamboo lantern path",
+      "santorini blue domes sunset", "swiss alpine train viaduct snow", "moroccan courtyard zellige fountain",
+      "nordic wooden cabin northern lights", "venice canal gondola morning mist", "cappadocia hot air balloons sunrise",
+      "classic sailboat turquoise cove", "vintage porsche coastal highway", "steam locomotive mountain trestle",
+      "apollo saturn launch pad", "spiral galaxy deep space nebula", "observatory telescope dome milky way",
+      "espresso pour crema ceramic cup", "japanese ramen steaming street stall", "violin luthier workshop wood",
+      "glassblowing molten orange glow", "vinyl turntable warm tube amplifier", "botanical greenhouse iron glass",
+      "iceland basalt waterfall rainbow mist", "slot canyon sculpted sandstone sunbeam", "cherry blossom river reflection",
+      "bioluminescent waves night beach", "lightning storm desert mesa", "emerald cenote underwater light beams",
+      "dolomites jagged peaks alpenglow", "patagonia turquoise glacier lagoon", "namib red sand dunes",
+      "banff canoe turquoise glacier water", "lofoten fishing village red cabins", "petra treasury canyon lantern glow"
+    ];
+
+    let recognition = null;
+    let rollingBuffer = [];
+    let sessionWords = [];
+    let consumedWordCount = 0;
+    let lastResultAt = 0;
+    let firstUnconsumedAt = 0;
+    let recentContextEntries = []; // { ts, text } (TTL 12s, max 2)
+    let recentSpokenTopics = [];   // { ts, topic } (TTL 35s, max 6)
+    let seenPhotoIds = [];         // Canonical ID ban list (max 400)
+    let followupQueue = [];        // { ts, keyword, answerLabel } (TTL 15s)
+    let discoveryDeck = [...DISCOVERY_THEMES].sort(() => Math.random() - 0.5);
+    let discoveryPos = 0;
+
+    let isCuratingSpeech = false;
+    let isFetchingAmbient = false;
+    let speechSeq = 0;
+
+    // Active Display Batch State
     let currentKeyword = null;
+    let currentTopicRoot = "";
     let currentAnswerLabel = null;
     let currentSource = 'stock';
+    let currentIsAmbient = true;
     let currentPhotos = [];
     let currentPhotoIdx = 0;
-    let photosShownCount = 0;
-    let strongKeywordQueue = [];
-    let quieterBacklog = [];
-    let recentKeywords = [];
+    let currentMaxShow = 1;
+    let targetDwellMs = 13500;
+    let offTopicSpeechCount = 0;
+    let pendingSubjectBatch = null;
+
     let personalAlbumUrl = localStorage.getItem('atmosphere_personal_album_url') || "";
     let personalAlbumPhotos = [];
     let personalAlbumCursor = 0;
 
-    let cycleTimer = null;
+    let directorTimer = null;
     let autoHideTimer = null;
+    let keepAwakeAudioCtx = null;
+    let keepAwakeOsc = null;
+    let lastPhotoChangeAt = Date.now();
 
     // DOM Elements
     const bg1 = document.getElementById('bg1');
@@ -371,6 +450,114 @@
     const ambientLiveWords = document.getElementById('ambient-live-words');
     const pillDot = document.getElementById('pillDot');
 
+    function extractPhotoId(photoObj) {
+      const u = typeof photoObj === 'string' ? photoObj : String(photoObj?.url || '');
+      if (!u) return '';
+      const mPx = u.match(/\/photos\/(\d+)\//);
+      if (mPx) return `pexels:${mPx[1]}`;
+      const mGp = u.match(/googleusercontent\.com\/(?:pw\/)?([A-Za-z0-9_-]{16,})/);
+      if (mGp) return `gphotos:${mGp[1]}`;
+      if (photoObj && typeof photoObj === 'object' && photoObj.id) return String(photoObj.id);
+      return u;
+    }
+
+    function filterUnseenPhotos(items) {
+      const seenSet = new Set(seenPhotoIds);
+      const localSeen = new Set();
+      const out = [];
+      for (const item of (items || [])) {
+        const pid = extractPhotoId(item);
+        if (!pid || seenSet.has(pid) || localSeen.has(pid)) continue;
+        localSeen.add(pid);
+        out.push(item);
+      }
+      return out;
+    }
+
+    function recordShownPhoto(item) {
+      const pid = extractPhotoId(item);
+      if (pid && !seenPhotoIds.includes(pid)) {
+        seenPhotoIds.push(pid);
+        if (seenPhotoIds.length > 400) seenPhotoIds = seenPhotoIds.slice(-400);
+      }
+    }
+
+    function subjectTokens(text) {
+      const out = new Set();
+      const matches = String(text || '').toLowerCase().match(/[a-z0-9]{3,}/g) || [];
+      for (const raw of matches) {
+        if (SUBJECT_STOP_WORDS.has(raw) || /^\d+$/.test(raw)) continue;
+        const stem = (raw.length >= 4 && raw.endsWith('s') && !raw.endsWith('ss')) ? raw.slice(0, -1) : raw;
+        out.add(stem);
+      }
+      return out;
+    }
+
+    function hasOverlap(setA, setB) {
+      for (const x of setA) {
+        if (setB.has(x)) return true;
+      }
+      return false;
+    }
+
+    function isSameSubject(prevRoot, prevTopic, newRoot, newTopic) {
+      const pToks = subjectTokens(prevTopic || prevRoot);
+      const nToks = subjectTokens(newTopic || newRoot);
+      if (pToks.size === 0 || nToks.size === 0) return false;
+      let shared = 0;
+      for (const t of pToks) {
+        if (nToks.has(t)) shared++;
+      }
+      if (shared === 0) return false;
+      return (shared / Math.min(pToks.size, nToks.size)) >= 0.66;
+    }
+
+    function hasCuratableSpeech(transcript) {
+      const clean = String(transcript || '').trim();
+      if (clean.length < 3 || META_COMPLAINT_RE.test(clean)) return false;
+      const words = (clean.toLowerCase().match(/[a-z0-9']+/g) || [])
+        .map(w => w.replace(/^'+|'+$/g, ''))
+        .filter(Boolean);
+      if (words.length === 0) return false;
+      if (words.length === 1) {
+        const w = words[0].replace(/'/g, '');
+        if (
+          w.length < 5 ||
+          /^\d+$/.test(w) ||
+          FILLER_WORDS.has(w) ||
+          AMBIGUOUS_SINGLE.has(w) ||
+          /(?:ing|ed|ly)$/.test(w)
+        ) {
+          return false;
+        }
+        return true;
+      }
+      for (const rawW of words) {
+        const w = rawW.replace(/'/g, '');
+        if (!w || FILLER_WORDS.has(w)) continue;
+        if (/^\d{4}$/.test(w)) return true;
+        if (!/^\d+$/.test(w) && (w.length >= 3 || SHORT_VALID.has(w))) return true;
+      }
+      return false;
+    }
+
+    function chooseDwellMs({ score = 8, isAnswer = false, isAmbient = false, isFollowup = false }) {
+      if (isAmbient) return 13500;
+      if (isAnswer) return 11500;
+      if (isFollowup) return 8500;
+      if (score >= 9) return 9500;
+      if (score >= 8) return 8500;
+      return 7500;
+    }
+
+    function nextDiscoveryTheme() {
+      if (discoveryPos >= discoveryDeck.length) {
+        discoveryDeck = [...DISCOVERY_THEMES].sort(() => Math.random() - 0.5);
+        discoveryPos = 0;
+      }
+      return discoveryDeck[discoveryPos++];
+    }
+
     // Google Cast Initialization
     window.__onGCastApiAvailable = function(isAvailable) {
       if (isAvailable && typeof cast !== 'undefined' && cast.framework) {
@@ -381,13 +568,10 @@
       }
     };
 
-    // Wake UI on screen tap
-    document.body.addEventListener('click', (e) => {
-      if (isListening && modeSelect.value === 'local') {
-        if (uiLayer.classList.contains('hidden')) {
-          showUI();
-          resetAutoHide(4500);
-        }
+    document.body.addEventListener('click', () => {
+      if (isListening && modeSelect.value === 'local' && uiLayer.classList.contains('hidden')) {
+        showUI();
+        resetAutoHide(4500);
       }
     });
 
@@ -404,10 +588,6 @@
       }
     }
 
-    let keepAwakeAudioCtx = null;
-    let keepAwakeOsc = null;
-    let lastPhotoChangeAt = Date.now();
-
     async function requestWakeLock() {
       if ('wakeLock' in navigator) {
         try {
@@ -418,32 +598,25 @@
       }
     }
 
-    // Re-acquire screen wake lock whenever tab regains focus or visibility
     document.addEventListener('visibilitychange', () => {
       if (isListening && document.visibilityState === 'visible') {
         requestWakeLock();
       }
     });
 
-    // Sub-audible (-74dB) continuous audio signal prevents Smart TVs, Chromecast, and HDMI/Screen-Mirror
-    // receivers from detecting "digital zero silence" and triggering their auto-sleep / screensaver timers.
     function startTvKeepAwake() {
       requestWakeLock();
       try {
         const AudioCtx = window.AudioContext || window.webkitAudioContext;
         if (!AudioCtx) return;
-        if (!keepAwakeAudioCtx) {
-          keepAwakeAudioCtx = new AudioCtx();
-        }
-        if (keepAwakeAudioCtx.state === 'suspended') {
-          keepAwakeAudioCtx.resume();
-        }
+        if (!keepAwakeAudioCtx) keepAwakeAudioCtx = new AudioCtx();
+        if (keepAwakeAudioCtx.state === 'suspended') keepAwakeAudioCtx.resume();
         if (!keepAwakeOsc) {
           const osc = keepAwakeAudioCtx.createOscillator();
           const gain = keepAwakeAudioCtx.createGain();
           osc.type = 'sine';
-          osc.frequency.setValueAtTime(24, keepAwakeAudioCtx.currentTime); // 24Hz sub-bass
-          gain.gain.setValueAtTime(0.0002, keepAwakeAudioCtx.currentTime);  // Inaudible to ear, non-zero to TV/HDMI
+          osc.frequency.setValueAtTime(24, keepAwakeAudioCtx.currentTime);
+          gain.gain.setValueAtTime(0.0002, keepAwakeAudioCtx.currentTime);
           osc.connect(gain);
           gain.connect(keepAwakeAudioCtx.destination);
           osc.start();
@@ -471,31 +644,27 @@
         fetch('/api/atmosphere/visit', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            event: eventName,
-            screen: `${window.innerWidth}x${window.innerHeight}`
-          })
+          body: JSON.stringify({ event: eventName, screen: `${window.innerWidth}x${window.innerHeight}` })
         }).catch(() => {});
       } catch (e) {}
     }
 
     window.addEventListener('DOMContentLoaded', async () => {
-      logVisitEvent('page_open_v6.7');
+      logVisitEvent('page_open_v6.8');
       try {
         const res = await fetch('/api/atmosphere/curate', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ keyword: 'cozy gathering ambient evening' })
+          body: JSON.stringify({ direct_query: nextDiscoveryTheme() })
         });
         const data = await res.json();
         if (data.success && data.images && data.images.length > 0 && currentPhotos.length === 0) {
+          recordShownPhoto(data.images[0]);
           displayPhoto(data.images[0]);
         }
       } catch (e) {}
     });
 
-    // Deduplicates Android Chrome's cumulative SpeechRecognitionResultList entries
-    // including mid-phrase hypothesis revisions (e.g. "let's just saying about" -> "let's just say about")
     function extractCleanSpeech(results) {
       const segments = [];
       for (let i = 0; i < results.length; ++i) {
@@ -509,10 +678,7 @@
             segments[segments.length - 1] = raw;
             continue;
           }
-          if (prevLow.startsWith(rawLow)) {
-            continue;
-          }
-          // Check if first 2 words match (Android Chrome revised an earlier word in the same cumulative utterance)
+          if (prevLow.startsWith(rawLow)) continue;
           const rawWords = rawLow.split(/\s+/);
           const prevWords = prevLow.split(/\s+/);
           if (rawWords.length >= 2 && prevWords.length >= 2 && rawWords[0] === prevWords[0] && rawWords[1] === prevWords[1]) {
@@ -525,7 +691,6 @@
       return segments.join(" ").trim();
     }
 
-    // --- CONTINUOUS SPEECH RECOGNITION ---
     function initContinuousRecognizer() {
       if (!SpeechRecognition) return null;
       const rec = new SpeechRecognition();
@@ -534,9 +699,7 @@
       rec.lang = 'en-US';
 
       rec.onstart = () => {
-        setTimeout(() => {
-          if (isListening) startTvKeepAwake();
-        }, 1500);
+        setTimeout(() => { if (isListening) startTvKeepAwake(); }, 1200);
       };
 
       rec.onresult = (event) => {
@@ -544,6 +707,11 @@
         sessionWords = cleanTranscript ? cleanTranscript.split(/\s+/).filter(Boolean) : [];
         if (sessionWords.length < consumedWordCount) {
           consumedWordCount = sessionWords.length;
+        }
+        const unconsumedCount = sessionWords.length - consumedWordCount;
+        if (unconsumedCount > 0 || rollingBuffer.length > 0) {
+          lastResultAt = Date.now();
+          if (!firstUnconsumedAt) firstUnconsumedAt = lastResultAt;
         }
 
         const unconsumedLive = [
@@ -558,11 +726,14 @@
         }
       };
 
-      // Auto-restart ONLY when the browser naturally times out during genuine silence
       rec.onend = () => {
         if (sessionWords.length > consumedWordCount) {
           const leftover = sessionWords.slice(consumedWordCount).join(" ").trim();
-          if (leftover) rollingBuffer.push(leftover);
+          if (leftover) {
+            rollingBuffer.push(leftover);
+            lastResultAt = Date.now();
+            if (!firstUnconsumedAt) firstUnconsumedAt = lastResultAt;
+          }
         }
         sessionWords = [];
         consumedWordCount = 0;
@@ -572,14 +743,14 @@
             if (isListening && recognition) {
               try { recognition.start(); } catch (e) {}
             }
-          }, 180);
+          }, 160);
         }
       };
 
       rec.onerror = (e) => {
         if (e.error === 'not-allowed' || e.error === 'service-not-allowed' || e.error === 'audio-capture') {
           isListening = false;
-          clearInterval(cycleTimer);
+          clearInterval(directorTimer);
           clearTimeout(autoHideTimer);
           startBtn.classList.remove('listening');
           btnText.innerText = "Start Listening";
@@ -591,85 +762,316 @@
           const isSafari = /^((?!chrome|android).)*safari/i.test(navigator.userAgent);
           if (e.error === 'service-not-allowed' || (isSafari && e.error === 'not-allowed')) {
             curatedTopic.innerHTML = `<span style="color:#fbbf24;"><i class="fa fa-exclamation-triangle"></i> Safari Mic / Dictation Blocked</span>`;
-            sensitivityStatus.innerHTML = `Allow Mic in Safari's address bar (or enable Dictation in Mac Settings, or open in Chrome). You can also type or shuffle themes below!`;
+            sensitivityStatus.innerHTML = `Allow Mic in Safari's address bar (or open in Chrome). You can also type or shuffle themes below!`;
           } else {
             curatedTopic.innerHTML = `<span style="color:#fbbf24;"><i class="fa fa-microphone-slash"></i> Microphone Access Blocked (${e.error})</span>`;
-            sensitivityStatus.innerHTML = `Click the lock/mic icon in your browser address bar to allow microphone access, or type a theme below.`;
+            sensitivityStatus.innerHTML = `Allow microphone access in your browser address bar, or type a theme below.`;
           }
           return;
-        }
-        if (e.error !== 'no-speech' && e.error !== 'aborted') {
-          console.warn("Speech notice:", e.error);
         }
       };
 
       return rec;
     }
 
-    // Harvests whatever speech accumulated in the rolling buffer over the past 7 seconds
-    // and shifts the pointer forward WITHOUT stopping or resetting the microphone!
-    function harvestRollingBuffer() {
+    function harvestPendingSpeech() {
       const unconsumedWords = sessionWords.slice(consumedWordCount);
       consumedWordCount = sessionWords.length;
-
       const currentChunk = unconsumedWords.join(" ").trim();
-      if (currentChunk) {
-        rollingBuffer.push(currentChunk);
-      }
-
-      const rawCombined = rollingBuffer.filter(Boolean).join(" ").trim();
+      if (currentChunk) rollingBuffer.push(currentChunk);
+      const combined = rollingBuffer.filter(Boolean).join(" ").trim();
       rollingBuffer = [];
-
-      if (!rawCombined) {
-        return "";
-      }
-
-      const fullChunk = carryOverTail ? `${carryOverTail} ${rawCombined}`.trim() : rawCombined;
-      const allWords = rawCombined.split(/\s+/).filter(Boolean);
-      carryOverTail = allWords.slice(-2).join(" ");
-
-      recentContextChunks.push(rawCombined);
-      if (recentContextChunks.length > 4) recentContextChunks.shift();
-
-      return fullChunk;
-    }
-
-    function wantsToMoveOn() {
-      return currentPhotos.length === 0 || photosShownCount >= MAX_PHOTOS_PER_TOPIC;
+      firstUnconsumedAt = 0;
+      return combined;
     }
 
     function updateHUDStatus() {
       if (!isListening) return;
-
       if (currentPhotos.length === 0) {
         curatedTopic.innerHTML = `<i class="fa fa-microphone"></i> Continuous Listening...`;
-        sensitivityStatus.innerText = `Speak naturally — answers questions or curates phrases every 7s`;
+        sensitivityStatus.innerText = `Fluid Director (5s–20s) • Speak naturally or ask a question`;
         topicPillText.innerText = `Listening...`;
-      } else {
-        const photoNum = Math.min(photosShownCount, MAX_PHOTOS_PER_TOPIC);
-        if (currentAnswerLabel) {
-          curatedTopic.innerHTML = `💡 <strong style="color:#fbbf24;">${currentAnswerLabel}</strong> <span style="opacity:0.75; font-weight:500;">(${photoNum}/${MAX_PHOTOS_PER_TOPIC})</span>`;
-          topicPillText.innerText = `💡 ${currentAnswerLabel} (${photoNum}/${MAX_PHOTOS_PER_TOPIC})`;
-        } else if (currentSource === 'personal') {
-          curatedTopic.innerHTML = `📸 <strong style="color:#34d399;">Personal • ${capitalize(currentKeyword)}</strong> <span style="opacity:0.75; font-weight:500;">(${photoNum}/${MAX_PHOTOS_PER_TOPIC})</span>`;
-          topicPillText.innerText = `📸 Personal • ${capitalize(currentKeyword)} (${photoNum}/${MAX_PHOTOS_PER_TOPIC})`;
-        } else {
-          curatedTopic.innerHTML = `✨ <strong>${capitalize(currentKeyword)}</strong> <span style="opacity:0.75; font-weight:500;">(${photoNum}/${MAX_PHOTOS_PER_TOPIC})</span>`;
-          topicPillText.innerText = `${capitalize(currentKeyword)} (${photoNum}/${MAX_PHOTOS_PER_TOPIC})`;
-        }
+        return;
+      }
 
-        if (wantsToMoveOn()) {
-          sensitivityStatus.innerHTML = `Continuous Mic &bull; <span style="color:#38bdf8;">Ready for next question or topic</span>`;
-        } else {
-          sensitivityStatus.innerHTML = `Continuous Mic &bull; Listening for questions, phrases &amp; brands`;
+      const angleStr = currentMaxShow > 1 ? ` (${currentPhotoIdx + 1}/${currentMaxShow})` : '';
+      if (currentAnswerLabel) {
+        curatedTopic.innerHTML = `💡 <strong style="color:#fbbf24;">${currentAnswerLabel}</strong><span style="opacity:0.75; font-weight:500;">${angleStr}</span>`;
+        topicPillText.innerText = `💡 ${currentAnswerLabel}${angleStr}`;
+      } else if (currentSource === 'personal') {
+        curatedTopic.innerHTML = `📸 <strong style="color:#34d399;">Personal • ${capitalize(currentKeyword)}</strong><span style="opacity:0.75; font-weight:500;">${angleStr}</span>`;
+        topicPillText.innerText = `📸 Personal • ${capitalize(currentKeyword)}${angleStr}`;
+      } else {
+        curatedTopic.innerHTML = `✨ <strong>${capitalize(currentKeyword)}</strong><span style="opacity:0.75; font-weight:500;">${angleStr}</span>`;
+        topicPillText.innerText = `${capitalize(currentKeyword)}${angleStr}`;
+      }
+      sensitivityStatus.innerHTML = currentIsAmbient
+        ? `Ambient Discovery &bull; <span style="color:#38bdf8;">Cuts immediately on speech</span>`
+        : `Spoken Focus &bull; <span style="color:#38bdf8;">Fluid ${(targetDwellMs / 1000).toFixed(1)}s dwell</span>`;
+    }
+
+    function handleNonCuratedSpeech(transcript) {
+      if (currentIsAmbient || currentPhotos.length === 0) return;
+      if (META_COMPLAINT_RE.test(transcript)) {
+        currentMaxShow = Math.min(currentMaxShow, currentPhotoIdx + 1);
+        followupQueue = [];
+        targetDwellMs = MIN_DWELL_MS;
+        return;
+      }
+      const uttToks = subjectTokens(transcript);
+      const curToks = subjectTokens(`${currentTopicRoot} ${currentKeyword || ''}`);
+      if (uttToks.size > 0 && curToks.size > 0 && hasOverlap(uttToks, curToks)) {
+        offTopicSpeechCount = 0;
+        if (currentPhotos.length > currentMaxShow) {
+          currentMaxShow = Math.min(3, currentPhotos.length, currentMaxShow + 1);
+          targetDwellMs = Math.max(MIN_DWELL_MS, Math.min(targetDwellMs, 8000));
+          updateHUDStatus();
         }
+        return;
+      }
+      const wordCount = (transcript.match(/[a-z0-9']+/gi) || []).length;
+      if (wordCount >= 3) {
+        offTopicSpeechCount++;
+        currentMaxShow = Math.min(currentMaxShow, currentPhotoIdx + 1);
+        const elapsed = Date.now() - lastPhotoChangeAt;
+        if (offTopicSpeechCount === 1) {
+          targetDwellMs = Math.max(MIN_DWELL_MS, Math.min(targetDwellMs, elapsed + 3000));
+        } else {
+          targetDwellMs = MIN_DWELL_MS;
+          followupQueue = [];
+        }
+        updateHUDStatus();
       }
     }
 
-    // --- DECOUPLED 7-SECOND DISPLAY CYCLE ---
-    function startContinuousEngine() {
-      clearInterval(cycleTimer);
-      cycleTick = 0;
+    function activateBatch(batch) {
+      if (!batch || !batch.images || batch.images.length === 0) return;
+      currentKeyword = batch.topic;
+      currentTopicRoot = batch.topicRoot || "";
+      currentAnswerLabel = batch.answerLabel || null;
+      currentSource = batch.source || 'stock';
+      currentIsAmbient = Boolean(batch.isAmbient);
+      currentPhotos = batch.images;
+      currentPhotoIdx = 0;
+      currentMaxShow = Math.min(batch.maxShow || 1, batch.images.length);
+      targetDwellMs = Math.max(MIN_DWELL_MS, Math.min(MAX_DWELL_MS, batch.dwellMs || 9000));
+      offTopicSpeechCount = 0;
+
+      if (!currentIsAmbient && currentKeyword) {
+        recentSpokenTopics.push({ ts: Date.now(), topic: currentKeyword.toLowerCase() });
+        if (recentSpokenTopics.length > 6) recentSpokenTopics = recentSpokenTopics.slice(-6);
+      }
+
+      recordShownPhoto(currentPhotos[0]);
+      displayPhoto(currentPhotos[0]);
+      topicPill.classList.add('visible');
+      updateHUDStatus();
+      if (isListening) resetAutoHide(4500);
+    }
+
+    async function curateSpokenChunk(transcript) {
+      if (!transcript) return;
+      if (DISMISS_CUE_RE.test(transcript)) {
+        speechSeq++;
+        pendingSubjectBatch = null;
+        followupQueue = [];
+        await advancePhotoNow(true);
+        return;
+      }
+      if (!hasCuratableSpeech(transcript)) {
+        handleNonCuratedSpeech(transcript);
+        return;
+      }
+
+      isCuratingSpeech = true;
+      const now = Date.now();
+      recentContextEntries = recentContextEntries.filter(e => (now - e.ts) <= 12000);
+      recentSpokenTopics = recentSpokenTopics.filter(e => (now - e.ts) <= 35000);
+
+      const qToks = subjectTokens(transcript);
+      const safeRecent = recentSpokenTopics
+        .map(e => e.topic)
+        .filter(kw => !hasOverlap(subjectTokens(kw), qToks));
+      const ctxStr = recentContextEntries.map(e => e.text).join(" ");
+      recentContextEntries.push({ ts: now, text: transcript });
+      if (recentContextEntries.length > 2) recentContextEntries = recentContextEntries.slice(-2);
+
+      try {
+        const res = await fetch('/api/atmosphere/curate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            transcript,
+            context: ctxStr,
+            sensitivity: 'eager',
+            recent_keywords: safeRecent,
+            exclude_photo_ids: seenPhotoIds.slice(-120),
+            personal_album_url: personalAlbumUrl || undefined
+          })
+        });
+        const data = await res.json();
+        if (!data.success || !data.matched || !Array.isArray(data.images) || data.images.length === 0) {
+          handleNonCuratedSpeech(transcript);
+          return;
+        }
+
+        const unseen = filterUnseenPhotos(data.images);
+        if (unseen.length === 0) return;
+
+        const topic = String(data.query || transcript).trim().toLowerCase();
+        const topicRoot = String(data.topic_root || '').trim().toLowerCase();
+        const isAnswer = Boolean(data.is_answer);
+        const answerLabel = isAnswer ? (data.answer_label || null) : null;
+        const score = Number(data.score) || 8;
+        const source = data.source || 'stock';
+
+        const harvested = [];
+        if (Array.isArray(data.queued_keywords)) {
+          for (const qk of data.queued_keywords.slice(0, 2)) {
+            if (qk && qk.keyword && qk.keyword.includes(' ') && (Number(qk.score) || 7) >= 8) {
+              harvested.push({ ts: Date.now(), keyword: qk.keyword, answerLabel: qk.is_answer ? qk.answer_label : null });
+            }
+          }
+        }
+
+        speechSeq++;
+        const sameSubj = !currentIsAmbient && !isAnswer && currentPhotos.length > 0 &&
+          isSameSubject(currentTopicRoot, currentKeyword, topicRoot, topic);
+
+        if (sameSubj) {
+          const existingIds = new Set(currentPhotos.map(extractPhotoId));
+          const freshAngles = unseen.filter(u => !existingIds.has(extractPhotoId(u)));
+          if (freshAngles.length > 0) {
+            const head = currentPhotos.slice(0, currentPhotoIdx + 1);
+            const tail = currentPhotos.slice(currentPhotoIdx + 1);
+            currentPhotos = [...head, ...freshAngles, ...tail];
+            currentKeyword = topic;
+            if (topicRoot) currentTopicRoot = topicRoot;
+            currentMaxShow = Math.min(3, currentPhotos.length, currentPhotoIdx + 2);
+            targetDwellMs = Math.max(MIN_DWELL_MS, Math.min(targetDwellMs, 7000));
+            offTopicSpeechCount = 0;
+            recentSpokenTopics.push({ ts: Date.now(), topic });
+            updateHUDStatus();
+          }
+          followupQueue.push(...harvested);
+          return;
+        }
+
+        followupQueue = [...harvested];
+        const batch = {
+          topic,
+          topicRoot,
+          answerLabel,
+          source,
+          images: unseen,
+          maxShow: 1,
+          dwellMs: chooseDwellMs({ score, isAnswer }),
+          isAmbient: false
+        };
+
+        const elapsed = Date.now() - lastPhotoChangeAt;
+        const minFloor = currentIsAmbient ? AMBIENT_CUT_FLOOR_MS : MIN_DWELL_MS;
+        if (currentPhotos.length === 0 || elapsed >= minFloor || isAnswer) {
+          pendingSubjectBatch = null;
+          activateBatch(batch);
+        } else {
+          pendingSubjectBatch = batch;
+        }
+      } catch (err) {
+        console.error("Atmosphere curate error:", err);
+      } finally {
+        isCuratingSpeech = false;
+      }
+    }
+
+    async function advancePhotoNow(force = false) {
+      if (pendingSubjectBatch) {
+        const nextB = pendingSubjectBatch;
+        pendingSubjectBatch = null;
+        activateBatch(nextB);
+        return;
+      }
+      if (!force && isCuratingSpeech) return;
+
+      // 1. Step to unlocked 2nd/3rd angle ONLY when speakers stayed on the same subject
+      if (!force && currentPhotoIdx + 1 < Math.min(currentMaxShow, currentPhotos.length)) {
+        currentPhotoIdx++;
+        const cand = currentPhotos[currentPhotoIdx];
+        recordShownPhoto(cand);
+        targetDwellMs = 8000;
+        displayPhoto(cand);
+        updateHUDStatus();
+        return;
+      }
+
+      // 2. Fresh (<15s) secondary spoken noun from multi-noun sentence
+      const now = Date.now();
+      while (followupQueue.length > 0) {
+        const item = followupQueue.shift();
+        if (item && (now - item.ts) <= 15000) {
+          const ok = await loadKeywordDirectly(item.keyword, item.answerLabel, { isFollowup: true });
+          if (ok) return;
+        }
+      }
+
+      // 3. Linked personal album rotation (if linked)
+      if (personalAlbumPhotos.length > 0) {
+        for (let tries = 0; tries < personalAlbumPhotos.length; tries++) {
+          const pUrl = personalAlbumPhotos[personalAlbumCursor % personalAlbumPhotos.length];
+          personalAlbumCursor = (personalAlbumCursor + 1) % personalAlbumPhotos.length;
+          if (filterUnseenPhotos([pUrl]).length > 0 || tries === personalAlbumPhotos.length - 1) {
+            activateBatch({
+              topic: 'Memories',
+              topicRoot: 'memories',
+              source: 'personal',
+              images: [pUrl],
+              maxShow: 1,
+              dwellMs: 13500,
+              isAmbient: true
+            });
+            return;
+          }
+        }
+      }
+
+      // 4. Shuffled 60-theme multi-genre discovery deck (0 Gemini calls, never repeats seen photos!)
+      if (isFetchingAmbient) return;
+      isFetchingAmbient = true;
+      const seqStart = speechSeq;
+      try {
+        for (let attempt = 0; attempt < 3; attempt++) {
+          const theme = nextDiscoveryTheme();
+          const res = await fetch('/api/atmosphere/curate', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              direct_query: theme,
+              exclude_photo_ids: seenPhotoIds.slice(-120)
+            })
+          });
+          const data = await res.json();
+          if (speechSeq !== seqStart || pendingSubjectBatch || isCuratingSpeech) return;
+          const unseen = filterUnseenPhotos(data.images || []);
+          if (data.success && unseen.length > 0) {
+            activateBatch({
+              topic: theme,
+              topicRoot: theme.split(' ')[0],
+              source: 'stock',
+              images: unseen,
+              maxShow: 1,
+              dwellMs: 13500,
+              isAmbient: true
+            });
+            return;
+          }
+        }
+      } catch (e) {} finally {
+        isFetchingAmbient = false;
+      }
+    }
+
+    function startFluidDirector() {
+      clearInterval(directorTimer);
       pillDot.classList.add('capturing');
       updateHUDStatus();
 
@@ -681,143 +1083,67 @@
         recognition.start();
       } catch (e) {}
 
-      cycleTimer = setInterval(() => {
+      directorTimer = setInterval(() => {
         if (!isListening) return;
-        cycleTick++;
-        cycleBarFill.style.width = `${Math.min(100, (cycleTick / TICKS_PER_CYCLE) * 100)}%`;
+        const now = Date.now();
 
-        if (cycleTick >= TICKS_PER_CYCLE) {
-          cycleTick = 0;
-          const accumulatedSpeech = harvestRollingBuffer();
-          processRollingWindow(accumulatedSpeech);
+        // Harvest speech promptly after 1.3s pause or 4.5s continuous talk
+        const unconsumedCount = (sessionWords.length - consumedWordCount) + rollingBuffer.length;
+        if (!isCuratingSpeech && unconsumedCount > 0) {
+          const quietFor = now - lastResultAt;
+          const openFor = firstUnconsumedAt ? (now - firstUnconsumedAt) : 0;
+          if ((quietFor >= 1300 && (sessionWords.length - consumedWordCount >= 1 || rollingBuffer.length > 0)) || openFor >= 4500) {
+            const chunk = harvestPendingSpeech();
+            if (chunk) curateSpokenChunk(chunk);
+          }
         }
-      }, 200);
+
+        const elapsed = now - lastPhotoChangeAt;
+        const dueMs = pendingSubjectBatch
+          ? (currentIsAmbient ? AMBIENT_CUT_FLOOR_MS : MIN_DWELL_MS)
+          : targetDwellMs;
+        cycleBarFill.style.width = `${Math.min(100, (elapsed / Math.max(1000, dueMs)) * 100)}%`;
+
+        if (currentPhotos.length === 0 || elapsed >= dueMs) {
+          advancePhotoNow(false);
+        }
+      }, 250);
     }
 
-    async function processRollingWindow(transcript) {
-      if (isCurating) return;
-      isCurating = true;
-      try {
-        const sensitivityMode = wantsToMoveOn() ? 'eager' : 'strict';
-
-        // 1. If new speech accumulated in the rolling buffer, send to Gemini backend!
-        if (transcript && transcript.length >= 2) {
-          try {
-            const res = await fetch('/api/atmosphere/curate', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                transcript: transcript,
-                context: recentContextChunks.join(" "),
-                sensitivity: sensitivityMode,
-                recentKeywords: recentKeywords.slice(-25),
-                personal_album_url: personalAlbumUrl || undefined
-              })
-            });
-            const data = await res.json();
-
-            // If an answer or visual phrase matched in the current 7s window: display Photo #1 immediately!
-            if (data.success && data.matched && data.images && data.images.length > 0) {
-              carryOverTail = ""; // Clear boundary carry-over since this phrase matched
-              if (data.wiki_query) {
-                recentKeywords.push(data.wiki_query.toLowerCase().trim());
-              }
-              if (data.topic_root) {
-                recentKeywords.push(data.topic_root.toLowerCase().trim());
-              }
-              if (Array.isArray(data.queued_keywords) && data.queued_keywords.length > 0) {
-                strongKeywordQueue = data.queued_keywords.slice(0, 2);
-              }
-              activateNewTopic(data.query, data.images, data.is_answer ? data.answer_label : null, data.source || 'stock');
-              return;
-            }
-          } catch (err) {
-            console.error("Atmosphere curate error:", err);
-          }
-        }
-
-        // 2. If a multi-topic utterance queued a 2nd strong topic (e.g. "sky" AND "dinosaurs") and we've shown at least 1 photo, advance to the queued topic!
-        if (strongKeywordQueue.length > 0) {
-          const nextQueued = strongKeywordQueue.shift();
-          if (nextQueued && nextQueued.keyword) {
-            const loaded = await loadKeywordDirectly(nextQueued.keyword, nextQueued.is_answer ? nextQueued.answer_label : null);
-            if (loaded) return;
-          }
-        }
-
-        // 3. If no new visual phrase was spoken in those 7 seconds, step through Photos 2/3 -> 3/3 of the current topic
-        if (currentPhotos.length > 0 && photosShownCount < MAX_PHOTOS_PER_TOPIC) {
-          currentPhotoIdx = (currentPhotoIdx + 1) % currentPhotos.length;
-          photosShownCount++;
-          displayPhoto(currentPhotos[currentPhotoIdx]);
-          updateHUDStatus();
-          return;
-        }
-
-        // 4. TV Keep-Awake Rotation: If we've already shown 3/3 photos and conversation is quiet for >20s,
-        // rotate through linked personal album photos first (if configured), else cycle current set!
-        if ((Date.now() - lastPhotoChangeAt) >= 20000) {
-          if (personalAlbumPhotos.length > 0) {
-            const pUrl = personalAlbumPhotos[personalAlbumCursor % personalAlbumPhotos.length];
-            personalAlbumCursor = (personalAlbumCursor + 1) % personalAlbumPhotos.length;
-            currentSource = 'personal';
-            currentKeyword = 'Memories';
-            currentAnswerLabel = null;
-            displayPhoto(pUrl);
-            updateHUDStatus();
-          } else if (currentPhotos.length > 1) {
-            currentPhotoIdx = (currentPhotoIdx + 1) % currentPhotos.length;
-            displayPhoto(currentPhotos[currentPhotoIdx]);
-          }
-        }
-
-        requestWakeLock();
-        updateHUDStatus();
-      } finally {
-        isCurating = false;
-      }
-    }
-
-    async function loadKeywordDirectly(keyword, answerLabel = null) {
+    async function loadKeywordDirectly(keyword, answerLabel = null, opts = {}) {
       if (!keyword) return false;
+      const seqStart = speechSeq;
       try {
         const res = await fetch('/api/atmosphere/curate', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            keyword: keyword,
-            recentKeywords: recentKeywords.slice(-25),
+            direct_query: keyword,
+            exclude_photo_ids: seenPhotoIds.slice(-120),
             personal_album_url: personalAlbumUrl || undefined
           })
         });
         const data = await res.json();
-        if (data.success && data.images && data.images.length > 0) {
-          activateNewTopic(data.query || keyword, data.images, answerLabel, data.source || 'stock');
+        if (opts.isFollowup && (speechSeq !== seqStart || isCuratingSpeech)) return false;
+        const unseen = filterUnseenPhotos(data.images || []);
+        const imgs = unseen.length > 0 ? unseen : (data.images || []);
+        if (data.success && imgs.length > 0) {
+          activateBatch({
+            topic: data.query || keyword,
+            topicRoot: (data.query || keyword).split(' ')[0].toLowerCase(),
+            answerLabel,
+            source: data.source || 'stock',
+            images: imgs,
+            maxShow: 1,
+            dwellMs: chooseDwellMs({ score: 9, isAnswer: Boolean(answerLabel), isFollowup: Boolean(opts.isFollowup) }),
+            isAmbient: false
+          });
           return true;
         }
       } catch (err) {
         console.error("Direct keyword fetch error:", err);
       }
       return false;
-    }
-
-    function activateNewTopic(keyword, images, answerLabel = null, source = 'stock') {
-      currentKeyword = keyword.toLowerCase().trim();
-      currentAnswerLabel = answerLabel || null;
-      currentSource = source || 'stock';
-      currentPhotos = images;
-      currentPhotoIdx = 0;
-      photosShownCount = 1;
-
-      recentKeywords.push(currentKeyword);
-      if (recentKeywords.length > 35) recentKeywords = recentKeywords.slice(-35);
-
-      displayPhoto(currentPhotos[0]);
-      topicPill.classList.add('visible');
-      updateHUDStatus();
-      if (isListening) {
-        resetAutoHide(5000);
-      }
     }
 
     startBtn.addEventListener('click', (e) => {
@@ -831,7 +1157,6 @@
           alert("Speech Recognition is not supported in this browser. Please use Chrome, Edge, or Safari.");
           return;
         }
-
         if (modeSelect.value === 'cast') {
           if (typeof cast === 'undefined' || !cast.framework) {
             alert("Google Cast SDK is not available on this browser. Switch to 'Play on this Screen'.");
@@ -845,19 +1170,19 @@
         }
 
         isListening = true;
-        // Full fresh state reset so pressing Start Listening without reloading never replays previous session photos!
         currentKeyword = null;
+        currentTopicRoot = "";
         currentAnswerLabel = null;
         currentPhotos = [];
         currentPhotoIdx = 0;
-        photosShownCount = 0;
-        strongKeywordQueue = [];
-        quieterBacklog = [];
+        currentMaxShow = 1;
+        pendingSubjectBatch = null;
+        followupQueue = [];
         rollingBuffer = [];
         sessionWords = [];
         consumedWordCount = 0;
-        carryOverTail = "";
-        recentContextChunks = [];
+        recentContextEntries = [];
+        offTopicSpeechCount = 0;
         liveTicker.innerText = "";
         ambientLiveWords.innerText = "";
         startBtn.classList.add('listening');
@@ -866,12 +1191,10 @@
         topicPill.classList.add('visible');
 
         requestWakeLock();
-        logVisitEvent('start_listening_v6.7');
-        startContinuousEngine();
-        // Keep HUD open until the first spoken topic photo matches so first-time users see their live words & permission prompts!
+        logVisitEvent('start_listening_v6.8');
+        startFluidDirector();
         clearTimeout(autoHideTimer);
         showUI();
-
       } else {
         isListening = false;
         startBtn.classList.remove('listening');
@@ -886,13 +1209,12 @@
           try { recognition.abort(); } catch (e) {}
         }
         stopTvKeepAwake();
-        clearInterval(cycleTimer);
+        clearInterval(directorTimer);
         clearTimeout(autoHideTimer);
         showUI();
       }
     }
 
-    // Seamless Crossfade Display
     function displayPhoto(photoObj) {
       const url = typeof photoObj === 'string' ? photoObj : photoObj.url;
       if (!url) return;
@@ -920,13 +1242,10 @@
     }
 
     function castToChromecast(url) {
-      if (!castSession) {
-        if (typeof cast !== 'undefined' && cast.framework) {
-          castSession = cast.framework.CastContext.getInstance().getCurrentSession();
-        }
+      if (!castSession && typeof cast !== 'undefined' && cast.framework) {
+        castSession = cast.framework.CastContext.getInstance().getCurrentSession();
       }
       if (!castSession) return;
-
       const mediaInfo = new chrome.cast.media.MediaInfo(url, 'image/jpeg');
       const request = new chrome.cast.media.LoadRequest(mediaInfo);
       castSession.loadMedia(request).catch(e => console.error("Cast failed:", e));
@@ -935,21 +1254,16 @@
     async function triggerManualSearch() {
       const val = manualInput.value.trim();
       if (!val) return;
+      speechSeq++;
+      pendingSubjectBatch = null;
       curatedTopic.innerHTML = `<i class="fa fa-spinner fa-spin"></i> Searching "${val}"...`;
       manualInput.value = "";
       await loadKeywordDirectly(val);
       resetAutoHide(2500);
     }
 
-    const SAMPLE_THEMES = [
-      "Mountain waterfall", "Golden retriever beach", "Classic muscle car",
-      "Campfire under stars", "Tropical coral reef", "Snowy log cabin",
-      "Hot air balloons", "Japanese zen garden", "Lightning thunderstorm"
-    ];
-
     function triggerRandomTheme() {
-      const random = SAMPLE_THEMES[Math.floor(Math.random() * SAMPLE_THEMES.length)];
-      manualInput.value = random;
+      manualInput.value = nextDiscoveryTheme();
       triggerManualSearch();
     }
 
@@ -986,7 +1300,15 @@
         clearAlbumBtn.style.display = personalAlbumPhotos.length > 0 ? 'inline-flex' : 'none';
         albumStatus.innerHTML = `📸 Linked <strong>${data.count}</strong> personal photos${data.indexing ? ' (AI-indexing topics in background...)' : ''}`;
         if (!initialLoad && personalAlbumPhotos.length > 0 && currentPhotos.length === 0) {
-          activateNewTopic('Memories', personalAlbumPhotos.slice(0, 3), null, 'personal');
+          activateBatch({
+            topic: 'Memories',
+            topicRoot: 'memories',
+            source: 'personal',
+            images: personalAlbumPhotos.slice(0, 3),
+            maxShow: 1,
+            dwellMs: 12000,
+            isAmbient: true
+          });
         }
       } catch (err) {
         albumStatus.innerHTML = `<span style="color:#f87171;">Album load error: ${err.message}</span>`;
