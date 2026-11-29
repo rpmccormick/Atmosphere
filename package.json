@@ -1,6 +1,6 @@
 {
   "name": "atmosphere-ambient-tv",
-  "version": "6.8.0",
+  "version": "6.9.0",
   "description": "Real-time AI conversation-to-photo display & Smart Q&A resolver powered by Gemini Flash, Pexels, Wikipedia Commons, and Google Cast.",
   "main": "server.js",
   "scripts": {

@@ -28,11 +28,12 @@
     .bg-layer {
       position: absolute; top: 0; left: 0; width: 100%; height: 100%;
       background-size: cover; background-position: center; background-repeat: no-repeat;
-      transition: opacity 1.1s cubic-bezier(0.4, 0, 0.2, 1), transform 10s ease-out;
+      will-change: opacity, transform;
+      transition: opacity 2.2s cubic-bezier(0.22, 1, 0.36, 1), transform 18s ease-out;
       opacity: 0; transform: scale(1.0);
     }
     .bg-layer.active {
-      opacity: 1; transform: scale(1.03);
+      opacity: 1; transform: scale(1.045);
     }
 
     #vignette {
@@ -248,11 +249,11 @@
   <div id="ui-layer">
     <div class="ambient-card">
       <div class="brand-badge">
-        <i class="fa fa-television"></i> SVS RVA • Atmosphere v6.8
+        <i class="fa fa-television"></i> SVS RVA • Atmosphere v6.9
       </div>
       <h1 class="app-title">Atmosphere</h1>
       <div class="app-subtitle">
-        Fluid AI Photo Director — cuts immediately when conversation shifts, answers trivia visually, and never sticks on stale photos.
+        Fluid Crossfade Photo Director — stays locked to your active conversation, crossfades smoothly, and answers trivia visually.
       </div>
 
       <div class="cast-wrapper">
@@ -313,11 +314,16 @@
     let activeLayer = 1;
     let wakeLockSentinel = null;
 
-    // --- FLUID AI PHOTO DIRECTOR v3 (5.0s min / 20.0s max, 1-photo default, fast off-topic decay) ---
+    // --- FLUID CROSSFADE PHOTO DIRECTOR v4 (Conversation-Locked Continuity + 2.2s Crossfade) ---
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    const MIN_DWELL_MS = 5000;
+    const MIN_DWELL_MS = 4500;
     const MAX_DWELL_MS = 20000;
     const AMBIENT_CUT_FLOOR_MS = 2000;
+    const QUIET_AMBIENT_AFTER_MS = 55000;
+    const DASHCAST_APP_ID = '84912283';
+    const DASHCAST_NS = 'urn:x-cast:com.madmod.dashcast';
+    const stageChannel = 'web_' + Math.random().toString(36).slice(2, 12);
+    let castStageBootstrappedForSession = null;
 
     const SUBJECT_STOP_WORDS = new Set([
       "a","an","and","at","by","for","from","in","into","near","of","on","or","over","some","the","to",
@@ -408,6 +414,7 @@
     let isCuratingSpeech = false;
     let isFetchingAmbient = false;
     let speechSeq = 0;
+    let lastSpokenActivityAt = 0;
 
     // Active Display Batch State
     let currentKeyword = null;
@@ -542,12 +549,11 @@
     }
 
     function chooseDwellMs({ score = 8, isAnswer = false, isAmbient = false, isFollowup = false }) {
-      if (isAmbient) return 13500;
-      if (isAnswer) return 11500;
-      if (isFollowup) return 8500;
-      if (score >= 9) return 9500;
-      if (score >= 8) return 8500;
-      return 7500;
+      if (isAmbient) return 15000;
+      if (isAnswer) return 13500;
+      if (isFollowup) return 11500;
+      if (score >= 8) return 13000;
+      return 11000;
     }
 
     function nextDiscoveryTheme() {
@@ -558,11 +564,11 @@
       return discoveryDeck[discoveryPos++];
     }
 
-    // Google Cast Initialization
+    // Google Cast Initialization (DashCast 60fps Crossfade Web Stage)
     window.__onGCastApiAvailable = function(isAvailable) {
       if (isAvailable && typeof cast !== 'undefined' && cast.framework) {
         cast.framework.CastContext.getInstance().setOptions({
-          receiverApplicationId: chrome.cast.media.DEFAULT_MEDIA_RECEIVER_APP_ID,
+          receiverApplicationId: DASHCAST_APP_ID,
           autoJoinPolicy: chrome.cast.AutoJoinPolicy.ORIGIN_SCOPED
         });
       }
@@ -823,24 +829,9 @@
       if (uttToks.size > 0 && curToks.size > 0 && hasOverlap(uttToks, curToks)) {
         offTopicSpeechCount = 0;
         if (currentPhotos.length > currentMaxShow) {
-          currentMaxShow = Math.min(3, currentPhotos.length, currentMaxShow + 1);
-          targetDwellMs = Math.max(MIN_DWELL_MS, Math.min(targetDwellMs, 8000));
+          currentMaxShow = Math.min(4, currentPhotos.length, currentMaxShow + 1);
           updateHUDStatus();
         }
-        return;
-      }
-      const wordCount = (transcript.match(/[a-z0-9']+/gi) || []).length;
-      if (wordCount >= 3) {
-        offTopicSpeechCount++;
-        currentMaxShow = Math.min(currentMaxShow, currentPhotoIdx + 1);
-        const elapsed = Date.now() - lastPhotoChangeAt;
-        if (offTopicSpeechCount === 1) {
-          targetDwellMs = Math.max(MIN_DWELL_MS, Math.min(targetDwellMs, elapsed + 3000));
-        } else {
-          targetDwellMs = MIN_DWELL_MS;
-          followupQueue = [];
-        }
-        updateHUDStatus();
       }
     }
 
@@ -854,7 +845,7 @@
       currentPhotos = batch.images;
       currentPhotoIdx = 0;
       currentMaxShow = Math.min(batch.maxShow || 1, batch.images.length);
-      targetDwellMs = Math.max(MIN_DWELL_MS, Math.min(MAX_DWELL_MS, batch.dwellMs || 9000));
+      targetDwellMs = Math.max(MIN_DWELL_MS, Math.min(MAX_DWELL_MS, batch.dwellMs || 13000));
       offTopicSpeechCount = 0;
 
       if (!currentIsAmbient && currentKeyword) {
@@ -871,6 +862,7 @@
 
     async function curateSpokenChunk(transcript) {
       if (!transcript) return;
+      lastSpokenActivityAt = Date.now();
       if (DISMISS_CUE_RE.test(transcript)) {
         speechSeq++;
         pendingSubjectBatch = null;
@@ -885,7 +877,7 @@
 
       isCuratingSpeech = true;
       const now = Date.now();
-      recentContextEntries = recentContextEntries.filter(e => (now - e.ts) <= 12000);
+      recentContextEntries = recentContextEntries.filter(e => (now - e.ts) <= 25000);
       recentSpokenTopics = recentSpokenTopics.filter(e => (now - e.ts) <= 35000);
 
       const qToks = subjectTokens(transcript);
@@ -894,7 +886,7 @@
         .filter(kw => !hasOverlap(subjectTokens(kw), qToks));
       const ctxStr = recentContextEntries.map(e => e.text).join(" ");
       recentContextEntries.push({ ts: now, text: transcript });
-      if (recentContextEntries.length > 2) recentContextEntries = recentContextEntries.slice(-2);
+      if (recentContextEntries.length > 3) recentContextEntries = recentContextEntries.slice(-3);
 
       try {
         const res = await fetch('/api/atmosphere/curate', {
@@ -947,9 +939,7 @@
             currentPhotos = [...head, ...freshAngles, ...tail];
             currentKeyword = topic;
             if (topicRoot) currentTopicRoot = topicRoot;
-            currentMaxShow = Math.min(3, currentPhotos.length, currentPhotoIdx + 2);
-            targetDwellMs = Math.max(MIN_DWELL_MS, Math.min(targetDwellMs, 7000));
-            offTopicSpeechCount = 0;
+            currentMaxShow = Math.min(5, currentPhotos.length);
             recentSpokenTopics.push({ ts: Date.now(), topic });
             updateHUDStatus();
           }
@@ -958,13 +948,14 @@
         }
 
         followupQueue = [...harvested];
+        const plannedAngles = isAnswer ? Math.min(2, unseen.length) : (score >= 8 ? Math.min(4, unseen.length) : Math.min(2, unseen.length));
         const batch = {
           topic,
           topicRoot,
           answerLabel,
           source,
           images: unseen,
-          maxShow: 1,
+          maxShow: plannedAngles,
           dwellMs: chooseDwellMs({ score, isAnswer }),
           isAmbient: false
         };
@@ -993,28 +984,47 @@
       }
       if (!force && isCuratingSpeech) return;
 
-      // 1. Step to unlocked 2nd/3rd angle ONLY when speakers stayed on the same subject
+      // 1. Crossfade smoothly across unseen angles of the active spoken subject!
       if (!force && currentPhotoIdx + 1 < Math.min(currentMaxShow, currentPhotos.length)) {
         currentPhotoIdx++;
         const cand = currentPhotos[currentPhotoIdx];
         recordShownPhoto(cand);
-        targetDwellMs = 8000;
+        targetDwellMs = 13000;
         displayPhoto(cand);
         updateHUDStatus();
         return;
       }
 
-      // 2. Fresh (<15s) secondary spoken noun from multi-noun sentence
+      // 2. Secondary spoken noun from multi-noun sentence (valid for 30s)
       const now = Date.now();
       while (followupQueue.length > 0) {
         const item = followupQueue.shift();
-        if (item && (now - item.ts) <= 15000) {
+        if (item && (now - item.ts) <= 30000) {
           const ok = await loadKeywordDirectly(item.keyword, item.answerLabel, { isFollowup: true });
           if (ok) return;
         }
       }
 
-      // 3. Linked personal album rotation (if linked)
+      // 3. Conversation-Locked Continuity: NEVER interrupt active room conversation (<55s since speech)
+      // with unrelated random landscape photos! Fetch unseen variations of the active topic or hold calmly.
+      if (!force && !currentIsAmbient && currentKeyword && (now - lastSpokenActivityAt) < QUIET_AMBIENT_AFTER_MS) {
+        const EXTEND_MODS = ['editorial photo', 'close up detail', 'wide view', 'natural light'];
+        window._atmExtendStep = ((window._atmExtendStep || 0) + 1) % EXTEND_MODS.length;
+        const mod = EXTEND_MODS[window._atmExtendStep];
+        const refreshed = await loadKeywordDirectly(`${currentKeyword} ${mod}`, null, {
+          isFollowup: true,
+          preserveTopic: currentKeyword,
+          preserveTopicRoot: currentTopicRoot,
+          requireUnseen: true,
+          maxShow: 3
+        });
+        if (refreshed) return;
+        lastPhotoChangeAt = Date.now();
+        targetDwellMs = 15000;
+        return;
+      }
+
+      // 4. Linked personal album rotation (during quiet room screensaver mode)
       if (personalAlbumPhotos.length > 0) {
         for (let tries = 0; tries < personalAlbumPhotos.length; tries++) {
           const pUrl = personalAlbumPhotos[personalAlbumCursor % personalAlbumPhotos.length];
@@ -1026,7 +1036,7 @@
               source: 'personal',
               images: [pUrl],
               maxShow: 1,
-              dwellMs: 13500,
+              dwellMs: 15000,
               isAmbient: true
             });
             return;
@@ -1034,7 +1044,7 @@
         }
       }
 
-      // 4. Shuffled 60-theme multi-genre discovery deck (0 Gemini calls, never repeats seen photos!)
+      // 5. Shuffled discovery deck ONLY when the room has been quiet for >=55s (or before first spoken topic)
       if (isFetchingAmbient) return;
       isFetchingAmbient = true;
       const seqStart = speechSeq;
@@ -1059,7 +1069,7 @@
               source: 'stock',
               images: unseen,
               maxShow: 1,
-              dwellMs: 13500,
+              dwellMs: 15000,
               isAmbient: true
             });
             return;
@@ -1126,15 +1136,18 @@
         const data = await res.json();
         if (opts.isFollowup && (speechSeq !== seqStart || isCuratingSpeech)) return false;
         const unseen = filterUnseenPhotos(data.images || []);
+        if (opts.requireUnseen && unseen.length === 0) return false;
         const imgs = unseen.length > 0 ? unseen : (data.images || []);
         if (data.success && imgs.length > 0) {
+          const finalTopic = opts.preserveTopic || data.query || keyword;
+          const finalRoot = opts.preserveTopicRoot || finalTopic.split(' ')[0].toLowerCase();
           activateBatch({
-            topic: data.query || keyword,
-            topicRoot: (data.query || keyword).split(' ')[0].toLowerCase(),
+            topic: finalTopic,
+            topicRoot: finalRoot,
             answerLabel,
             source: data.source || 'stock',
             images: imgs,
-            maxShow: 1,
+            maxShow: opts.maxShow ? Math.min(opts.maxShow, imgs.length) : 1,
             dwellMs: chooseDwellMs({ score: 9, isAnswer: Boolean(answerLabel), isFollowup: Boolean(opts.isFollowup) }),
             isAmbient: false
           });
@@ -1224,31 +1237,64 @@
         castToChromecast(url);
       } else {
         const preloader = new Image();
+        const applyCrossfade = () => {
+          const incoming = activeLayer === 1 ? bg2 : bg1;
+          const outgoing = activeLayer === 1 ? bg1 : bg2;
+          activeLayer = activeLayer === 1 ? 2 : 1;
+
+          incoming.style.transition = 'none';
+          incoming.classList.remove('active');
+          incoming.style.backgroundImage = `url('${url}')`;
+          void incoming.offsetWidth;
+          incoming.style.transition = 'opacity 2.2s cubic-bezier(0.22, 1, 0.36, 1), transform 18s ease-out';
+          outgoing.style.transition = 'opacity 2.2s cubic-bezier(0.22, 1, 0.36, 1), transform 18s ease-out';
+          incoming.classList.add('active');
+          outgoing.classList.remove('active');
+        };
         preloader.onload = () => {
-          if (activeLayer === 1) {
-            bg2.style.backgroundImage = `url('${url}')`;
-            bg2.classList.add('active');
-            bg1.classList.remove('active');
-            activeLayer = 2;
+          if (typeof preloader.decode === 'function') {
+            preloader.decode().then(applyCrossfade).catch(applyCrossfade);
           } else {
-            bg1.style.backgroundImage = `url('${url}')`;
-            bg1.classList.add('active');
-            bg2.classList.remove('active');
-            activeLayer = 1;
+            applyCrossfade();
           }
         };
         preloader.src = url;
       }
     }
 
-    function castToChromecast(url) {
+    async function castToChromecast(url) {
       if (!castSession && typeof cast !== 'undefined' && cast.framework) {
         castSession = cast.framework.CastContext.getInstance().getCurrentSession();
       }
       if (!castSession) return;
-      const mediaInfo = new chrome.cast.media.MediaInfo(url, 'image/jpeg');
-      const request = new chrome.cast.media.LoadRequest(mediaInfo);
-      castSession.loadMedia(request).catch(e => console.error("Cast failed:", e));
+      const title = currentAnswerLabel || capitalize(currentKeyword || 'Atmosphere');
+      try {
+        await fetch(`/api/atmosphere/stage/${encodeURIComponent(stageChannel)}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            url,
+            title,
+            source: currentSource || 'stock',
+            is_answer: Boolean(currentAnswerLabel),
+            transition_ms: 2200
+          })
+        });
+        const sid = typeof castSession.getSessionId === 'function' ? castSession.getSessionId() : 'active';
+        if (castStageBootstrappedForSession !== sid) {
+          const stageUrl = `${window.location.origin}/atmosphere/stage.html?ch=${encodeURIComponent(stageChannel)}`;
+          await castSession.sendMessage(DASHCAST_NS, { url: stageUrl, force: false, reload: false });
+          castStageBootstrappedForSession = sid;
+        }
+      } catch (e) {
+        try {
+          const mediaInfo = new chrome.cast.media.MediaInfo(url, 'image/jpeg');
+          const request = new chrome.cast.media.LoadRequest(mediaInfo);
+          await castSession.loadMedia(request);
+        } catch (err) {
+          console.error("Cast failed:", err);
+        }
+      }
     }
 
     async function triggerManualSearch() {

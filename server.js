@@ -534,10 +534,111 @@ async function fetchPexelsImages(query, excludeSet = null) {
     return (filtered.length > 0 ? filtered : allUrls).slice(0, 5).map(x => x.url);
 }
 
-async function fetchWikipediaImages(wikiQuery, excludeSet = null) {
+const WIKI_NON_PHOTO_RE = /\b(logo|wordmark|seal|emblem|coat_of_arms|flag_of|icon|signature|diagram|map_of|chart)\b/i;
+
+// --- Atmosphere 60fps TV Crossfade Stage Pub/Sub (SSE + Fast Conditional Poll) ---
+const atmosphereStageChannels = new Map();
+
+function sanitizeStageChannel(raw) {
+    return String(raw || 'default').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48) || 'default';
+}
+
+function pushAtmosphereStageState(rawChannel, payload = {}) {
+    const ch = sanitizeStageChannel(rawChannel);
+    const url = String(payload.url || '').trim();
+    if (!url.startsWith('https://') || url.length > 2048) {
+        return { ok: false, error: 'Stage image url must be https://' };
+    }
+    if (atmosphereStageChannels.size >= 256 && !atmosphereStageChannels.has(ch)) {
+        const oldestKey = atmosphereStageChannels.keys().next().value;
+        if (oldestKey) atmosphereStageChannels.delete(oldestKey);
+    }
+    let entry = atmosphereStageChannels.get(ch);
+    if (!entry) {
+        entry = { seq: 0, state: null, updatedAt: 0, clients: new Set() };
+        atmosphereStageChannels.set(ch, entry);
+    }
+    entry.seq += 1;
+    entry.updatedAt = Date.now();
+    entry.state = {
+        seq: entry.seq,
+        url,
+        title: String(payload.title || '').trim().slice(0, 140),
+        subtitle: String(payload.subtitle || 'Atmosphere').trim().slice(0, 80),
+        source: String(payload.source || 'stock').trim().slice(0, 24),
+        is_answer: Boolean(payload.is_answer),
+        transition_ms: Math.max(800, Math.min(4000, Number(payload.transition_ms) || 2200)),
+        ts: entry.updatedAt
+    };
+    const wire = `data: ${JSON.stringify(entry.state)}\n\n`;
+    for (const clientRes of entry.clients) {
+        try {
+            clientRes.write(wire);
+        } catch {
+            entry.clients.delete(clientRes);
+        }
+    }
+    return { ok: true, channel: ch, seq: entry.seq };
+}
+
+app.get(['/atmosphere/stage', '/atmosphere/stage.html'], (req, res) => {
+    res.removeHeader('X-Frame-Options');
+    res.setHeader('Content-Security-Policy', 'frame-ancestors *');
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    return res.sendFile(path.join(__dirname, 'public', 'atmosphere', 'stage.html'));
+});
+
+app.post('/api/atmosphere/stage/:channel', (req, res) => {
+    const out = pushAtmosphereStageState(req.params.channel, req.body || {});
+    if (!out.ok) return res.status(400).json({ success: false, error: out.error });
+    return res.json({ success: true, ...out });
+});
+
+app.get('/api/atmosphere/stage/:channel', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const ch = sanitizeStageChannel(req.params.channel);
+    const entry = atmosphereStageChannels.get(ch);
+    const clientSeq = Number(req.query.seq) || 0;
+    if (!entry || !entry.state) return res.json({ success: true, seq: 0, unchanged: true });
+    if (clientSeq > 0 && clientSeq >= entry.seq) return res.json({ success: true, seq: entry.seq, unchanged: true });
+    return res.json({ success: true, ...entry.state });
+});
+
+app.get('/api/atmosphere/stage/:channel/events', (req, res) => {
+    const ch = sanitizeStageChannel(req.params.channel);
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    if (typeof res.flushHeaders === 'function') res.flushHeaders();
+    let entry = atmosphereStageChannels.get(ch);
+    if (!entry) {
+        entry = { seq: 0, state: null, updatedAt: Date.now(), clients: new Set() };
+        atmosphereStageChannels.set(ch, entry);
+    }
+    if (entry.clients.size >= 8) {
+        const firstClient = entry.clients.values().next().value;
+        if (firstClient) {
+            try { firstClient.end(); } catch {}
+            entry.clients.delete(firstClient);
+        }
+    }
+    entry.clients.add(res);
+    res.write(': connected\n\n');
+    if (entry.state) res.write(`data: ${JSON.stringify(entry.state)}\n\n`);
+    const hb = setInterval(() => {
+        try { res.write(': ping\n\n'); } catch {}
+    }, 20000);
+    req.on('close', () => {
+        clearInterval(hb);
+        entry.clients.delete(res);
+    });
+});
+
+async function fetchWikipediaImages(wikiQuery, excludeSet = null, allowLogos = false) {
     try {
         const searchUrl = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(wikiQuery)}&utf8=&format=json&srlimit=3`;
-        const searchRes = await fetch(searchUrl, { headers: { 'User-Agent': 'AtmosphereOSS/1.2 (https://svsrva.com)' } });
+        const searchRes = await fetch(searchUrl, { headers: { 'User-Agent': 'AtmosphereOSS/1.3 (https://svsrva.com)' } });
         if (!searchRes.ok) return [];
         const searchData = await searchRes.json();
         const hits = searchData?.query?.search || [];
@@ -546,11 +647,12 @@ async function fetchWikipediaImages(wikiQuery, excludeSet = null) {
         const results = [];
         for (const hit of hits.slice(0, 2)) {
             const summaryUrl = `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(hit.title)}`;
-            const sumRes = await fetch(summaryUrl, { headers: { 'User-Agent': 'AtmosphereOSS/1.2 (https://svsrva.com)' } });
+            const sumRes = await fetch(summaryUrl, { headers: { 'User-Agent': 'AtmosphereOSS/1.3 (https://svsrva.com)' } });
             if (!sumRes.ok) continue;
             const sumData = await sumRes.json();
             const img = sumData?.originalimage?.source || sumData?.thumbnail?.source;
-            if (img && /\.(jpg|jpeg|png|webp)$/i.test(img) && !(excludeSet && excludeSet.has(img))) {
+            const isBadLogo = !allowLogos && img && WIKI_NON_PHOTO_RE.test(img);
+            if (img && !isBadLogo && /\.(jpg|jpeg|png|webp)$/i.test(img) && !(excludeSet && excludeSet.has(img))) {
                 results.push(img);
             }
         }
@@ -590,6 +692,12 @@ app.post('/api/atmosphere/curate', atmosphereLimiter, async (req, res) => {
 
     try {
         const body = req.body || {};
+        if (body.stage_push && typeof body.stage_push === 'object') {
+            const sp = body.stage_push;
+            const out = pushAtmosphereStageState(sp.channel || 'default', sp);
+            if (!out.ok) return res.status(400).json({ success: false, error: out.error });
+            return res.json({ success: true, stage_pushed: true, ...out });
+        }
         const rawText = body.transcript || body.text || '';
         const context = body.context || '';
         const rawRecent = Array.isArray(body.recent_keywords)
@@ -679,7 +787,8 @@ Return a candidate with:
 
 MODE 2 (NORMAL CONVERSATION) — EXTRACT ALL CONCRETE VISUAL NOUNS, PHRASES & BRANDS:
 Extract EVERY concrete visual noun, object, animal/pet, place, brand, band, or vivid phrase (up to 3 candidates, ordered best-first) that was ACTUALLY SPOKEN in the latest transcript.
-Leave "wiki_query": null for normal everyday things so we use personal/Pexels photography; ONLY set "wiki_query" for specific proper nouns or Mode 1 answers.
+SPEECH-TO-TEXT PHONETIC CORRECTION: Input comes from far-field room microphones that frequently make phonetic near-misses ("bengo cats" / "wiggle cats" -> "bengal cat", "leg of the heart" / "legas" -> "lego airport set"). Use rolling conversation context to resolve phonetic mishears into the intended concrete visual subject!
+Leave "wiki_query": null for ALL everyday subjects, animal/pet breeds, vehicles/car brands, toys, food, and generic apps so we use crisp Pexels photography instead of flat corporate wordmarks; ONLY set "wiki_query" for Mode 1 factual Q&A answers, named people, or one-of-a-kind physical landmarks.
 CRITICAL BANS: Ignore screen complaints ("wrong photo", "still the same", "stuck on"), lone adjectives/verbs, body parts, toilets/bathrooms, or days of the week — return {"candidates": []} if none apply.
 
 Output ONLY valid JSON:
@@ -814,7 +923,7 @@ Output ONLY valid JSON:
             }
 
             if (found.length === 0 && (cand.is_answer || cand.wiki_query)) {
-                found = await fetchWikipediaImages(cand.wiki_query || cand.keyword, excludeSet);
+                found = await fetchWikipediaImages(cand.wiki_query || cand.keyword, excludeSet, Boolean(cand.is_answer));
                 if (found.length > 0) source = 'wikipedia';
             }
             if (found.length < 5 && source !== 'personal') {
