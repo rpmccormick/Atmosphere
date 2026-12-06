@@ -140,8 +140,15 @@ const HARD_BANNED_KEYWORDS = new Set([
     "blowing","working","talking","looking","saying","going","making","taking","getting","having","thinking",
     "trying","waiting","morning","afternoon","evening","tonight","today","yesterday","tomorrow","monday",
     "tuesday","wednesday","thursday","friday","saturday","sunday","camera","cameras","photo","photos",
-    "picture","pictures","image","images"
+    "picture","pictures","image","images","tanning bed","tanning salon","tanning bed salon","spray tan",
+    "sunbed","asphalt roof shingles","roof shingles","modern room light","modern room light switch",
+    "bright room light","light switch","wall switch","thermostat","septic tank","plumbing pipe",
+    "lingerie","underwear","skin rash","medical exam"
 ]);
+const ATMOSPHERE_BANNED_SUBSTRINGS = [
+    "tanning bed","tanning salon","spray tan","roof shingle","asphalt shingle",
+    "light switch","room light","toilet","urinal","septic","lingerie","underwear"
+];
 
 const ATMOSPHERE_AMBIGUOUS_SINGLE = new Set([
     "launch","camera","cameras","photo","photos","picture","pictures","image","images","video","videos",
@@ -150,10 +157,17 @@ const ATMOSPHERE_AMBIGUOUS_SINGLE = new Set([
 ]);
 const ATMOSPHERE_SHORT_VALID = new Set(["ox","rv","dj","uk","la","dc","ny","tv","ai"]);
 const ATMOSPHERE_META_RE = /\b(?:not\s+working|stop\s+this\s+thing|why\s+is\s+it\s+showing|stuck\s+on\s+(?:this|that|the)|still\s+(?:quite\s+)?the\s+same|(?:wrong|same)\s+(?:photo|picture|image))\b/i;
+const ATMOSPHERE_ROOM_CMD_RE = /\b(?:turn\s+(?:on|off|up|down)\s+(?:the\s+)?(?:lights?|lamps?|tv|television|volume|fan|ac|heat|ambiled|ambilight)|make\s+(?:it|the\s+room|the\s+lights?|in\s+here)\s+(?:bright(?:er)?|dim(?:mer)?|darker|warmer|cooler)|(?:dim|brighten)\s+(?:the\s+)?(?:lights?|room)|(?:ok|okay|hey)\s+(?:mcbillstone|billstone|brilliant|google|alexa|siri))\b/i;
+
+function isAtmosphereBannedTopic(kw) {
+    const low = String(kw || '').toLowerCase().trim();
+    if (!low || HARD_BANNED_KEYWORDS.has(low)) return true;
+    return ATMOSPHERE_BANNED_SUBSTRINGS.some(sub => low.includes(sub));
+}
 
 function hasAtmosphereCuratableSpeech(text) {
     const clean = String(text || '').trim();
-    if (clean.length < 3 || ATMOSPHERE_META_RE.test(clean)) return false;
+    if (clean.length < 3 || ATMOSPHERE_META_RE.test(clean) || ATMOSPHERE_ROOM_CMD_RE.test(clean)) return false;
     const words = (clean.toLowerCase().match(/[a-z0-9']+/g) || [])
         .map(w => w.replace(/^'+|'+$/g, ''))
         .filter(Boolean);
@@ -534,7 +548,7 @@ async function fetchPexelsImages(query, excludeSet = null) {
     return (filtered.length > 0 ? filtered : allUrls).slice(0, 5).map(x => x.url);
 }
 
-const WIKI_NON_PHOTO_RE = /\b(logo|wordmark|seal|emblem|coat_of_arms|flag_of|icon|signature|diagram|map_of|chart)\b/i;
+const WIKI_NON_PHOTO_RE = /(?:^|[^a-z0-9])(logo|wordmark|seal|emblem|coat_of_arms|flag_of|state_flag|icon|signature|diagram|map_of|locator_map|orthographic|chart|graph|blank_map)(?:$|[^a-z0-9])|\.svg(?:$|\.|\/|\?)|\/ISS0\d\d-E-/i;
 
 // --- Atmosphere 60fps TV Crossfade Stage Pub/Sub (SSE + Fast Conditional Poll) ---
 const atmosphereStageChannels = new Map();
@@ -787,9 +801,9 @@ Return a candidate with:
 
 MODE 2 (NORMAL CONVERSATION) — EXTRACT ALL CONCRETE VISUAL NOUNS, PHRASES & BRANDS:
 Extract EVERY concrete visual noun, object, animal/pet, place, brand, band, or vivid phrase (up to 3 candidates, ordered best-first) that was ACTUALLY SPOKEN in the latest transcript.
-SPEECH-TO-TEXT PHONETIC CORRECTION: Input comes from far-field room microphones that frequently make phonetic near-misses ("bengo cats" / "wiggle cats" -> "bengal cat", "leg of the heart" / "legas" -> "lego airport set"). Use rolling conversation context to resolve phonetic mishears into the intended concrete visual subject!
-Leave "wiki_query": null for ALL everyday subjects, animal/pet breeds, vehicles/car brands, toys, food, and generic apps so we use crisp Pexels photography instead of flat corporate wordmarks; ONLY set "wiki_query" for Mode 1 factual Q&A answers, named people, or one-of-a-kind physical landmarks.
-CRITICAL BANS: Ignore screen complaints ("wrong photo", "still the same", "stuck on"), lone adjectives/verbs, body parts, toilets/bathrooms, or days of the week — return {"candidates": []} if none apply.
+SPEECH-TO-TEXT PHONETIC & CONTEXTUAL COHERENCE: Input comes from room microphones that make phonetic near-misses ("power tan" when discussing Virginia history -> "Chief Powhatan", "where a coco mocco" -> "Werowocomoco", "bengo cats" / "wiggle cats" -> "bengal cat", "leg of the heart" / "legas" -> "lego airport set"). ALWAYS use the 90-second rolling conversation context to resolve phonetic mishears into the active domain! If a transcript contains an out-of-nowhere mundane, industrial, or salon/utility phrase ("octo shingles", "tanning salon", "roof shingles") that makes zero sense in the rolling conversation context and was NOT explicitly requested with "Show us...", return {"candidates": []}!
+Leave "wiki_query": null for ALL everyday subjects, animal/pet breeds, vehicles/car brands, toys, US states/countries ("Virginia" -> Pexels scenic photography, NOT state flags!), food, and generic apps so we use crisp Pexels photography instead of flags or corporate wordmarks; ONLY set "wiki_query" for Mode 1 factual Q&A answers, named historical/public people ("Chief Powhatan"), archaeological sites ("Werowocomoco"), or one-of-a-kind physical landmarks.
+CRITICAL BANS: Ignore room light/TV/thermostat commands ("turn on the light in here", "make it brighter"), screen complaints ("wrong photo", "still the same", "stuck on"), tanning beds/salons, roof shingles, lone adjectives/verbs, body parts, toilets/bathrooms, or days of the week — return {"candidates": []} if none apply.
 
 Output ONLY valid JSON:
 {"candidates": [{"keyword": "visual search phrase", "fallback": "simple 2-word backup", "topic_root": "ring", "wiki_query": null, "is_answer": false, "answer_label": null, "score": 9}]}`;
@@ -811,7 +825,7 @@ Output ONLY valid JSON:
                             answer_label: (c.answer_label && typeof c.answer_label === 'string') ? c.answer_label.trim() : null,
                             score: Number(c.score) || 5
                         }))
-                        .filter(c => !HARD_BANNED_KEYWORDS.has(c.keyword));
+                        .filter(c => !isAtmosphereBannedTopic(c.keyword));
                 }
             } catch {
                 usedFallback = true;
@@ -873,7 +887,7 @@ Output ONLY valid JSON:
 
         const freshCandidates = candidates.filter(c => {
             const k = c.keyword.toLowerCase().trim();
-            if (HARD_BANNED_KEYWORDS.has(k)) return false;
+            if (isAtmosphereBannedTopic(k)) return false;
             const singular = k.endsWith('s') ? k.slice(0, -1) : k;
             const plural = k + 's';
             if (recentSet.has(k) || recentSet.has(singular) || recentSet.has(plural)) return false;

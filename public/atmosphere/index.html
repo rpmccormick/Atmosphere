@@ -519,9 +519,11 @@
       return (shared / Math.min(pToks.size, nToks.size)) >= 0.66;
     }
 
+    const ROOM_CMD_RE = /\b(?:turn\s+(?:on|off|up|down)\s+(?:the\s+)?(?:lights?|lamps?|tv|television|volume|fan|ac|heat|ambiled|ambilight)|make\s+(?:it|the\s+room|the\s+lights?|in\s+here)\s+(?:bright(?:er)?|dim(?:mer)?|darker|warmer|cooler)|(?:dim|brighten)\s+(?:the\s+)?(?:lights?|room)|(?:ok|okay|hey)\s+(?:mcbillstone|billstone|brilliant|google|alexa|siri))\b/i;
+
     function hasCuratableSpeech(transcript) {
       const clean = String(transcript || '').trim();
-      if (clean.length < 3 || META_COMPLAINT_RE.test(clean)) return false;
+      if (clean.length < 3 || META_COMPLAINT_RE.test(clean) || ROOM_CMD_RE.test(clean)) return false;
       const words = (clean.toLowerCase().match(/[a-z0-9']+/g) || [])
         .map(w => w.replace(/^'+|'+$/g, ''))
         .filter(Boolean);
@@ -877,7 +879,7 @@
 
       isCuratingSpeech = true;
       const now = Date.now();
-      recentContextEntries = recentContextEntries.filter(e => (now - e.ts) <= 25000);
+      recentContextEntries = recentContextEntries.filter(e => (now - e.ts) <= 95000);
       recentSpokenTopics = recentSpokenTopics.filter(e => (now - e.ts) <= 35000);
 
       const qToks = subjectTokens(transcript);
@@ -886,7 +888,7 @@
         .filter(kw => !hasOverlap(subjectTokens(kw), qToks));
       const ctxStr = recentContextEntries.map(e => e.text).join(" ");
       recentContextEntries.push({ ts: now, text: transcript });
-      if (recentContextEntries.length > 3) recentContextEntries = recentContextEntries.slice(-3);
+      if (recentContextEntries.length > 8) recentContextEntries = recentContextEntries.slice(-8);
 
       try {
         const res = await fetch('/api/atmosphere/curate', {
